@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:latin="http://schemas.android.com/apk/res-auto">
+    <Key latin:keyStyle="qrboardCursorLeftKeyStyle" latin:keyWidth="7%p" />
+    <Key latin:keyStyle="qrboardCursorRightKeyStyle" latin:keyWidth="7%p" />
+</merge>

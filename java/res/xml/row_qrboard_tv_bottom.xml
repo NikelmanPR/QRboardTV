@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:latin="http://schemas.android.com/apk/res-auto">
+    <switch>
+        <case latin:isSplitLayout="true">
+            <include latin:keyboardLayout="@xml/row_qwerty4" />
+        </case>
+        <default>
+            <Row latin:keyWidth="10%p">
+                <Key latin:keyStyle="toSymbolKeyStyle" latin:keyWidth="15%p" />
+                <switch>
+                    <case latin:languageSwitchKeyEnabled="true">
+                        <Key latin:keyStyle="languageSwitchKeyStyle" latin:keyWidth="8%p" />
+                    </case>
+                    <case latin:emojiKeyEnabled="true">
+                        <Key latin:keyStyle="emojiKeyStyle" latin:keyWidth="8%p" />
+                    </case>
+                </switch>
+                <include latin:keyboardLayout="@xml/key_period" />
+                <include latin:keyboardLayout="@xml/key_comma" />
+                <switch>
+                    <case latin:languageSwitchKeyEnabled="true">
+                        <Key latin:keyStyle="spaceKeyStyle" latin:keyWidth="28%p" />
+                    </case>
+                    <case latin:emojiKeyEnabled="true">
+                        <Key latin:keyStyle="spaceKeyStyle" latin:keyWidth="28%p" />
+                    </case>
+                    <default>
+                        <Key latin:keyStyle="spaceKeyStyle" latin:keyWidth="36%p" />
+                    </default>
+                </switch>
+                <include latin:keyboardLayout="@xml/qrboard_cursor_pair" />
+                <Key latin:keyStyle="enterKeyStyle" latin:keyWidth="fillRight" />
+            </Row>
+        </default>
+    </switch>
+</merge>

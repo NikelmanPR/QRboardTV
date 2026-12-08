@@ -1,0 +1,23 @@
+# Gradle
+.externalNativeBuild/
+.gradle/
+.idea/
+LatinIME.iml
+build/
+local.properties
+
+# Local secrets / outputs
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.apk
+*.aab
+*.log
+artifacts/
+BuildLogs/
+.cxx/
+*.idsig
+local.properties
