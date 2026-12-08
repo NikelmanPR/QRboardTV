@@ -392,8 +392,8 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
      */
     @Override
     public void setKeyboard(final Keyboard keyboard) {
-        // Language switching rebuilds the keyboard object. Preserve the remote focus on the
-        // language-switch key so the next OK can switch back without navigating from row one.
+        // Layout rebuilds may replace key objects. Keep the logical key when possible;
+        // a genuinely new keyboard receives its initial highlight near the center.
         final int previouslySelectedCode = mDpadSelectedKey == null
                 ? Constants.CODE_UNSPECIFIED : mDpadSelectedKey.getCode();
         setDpadSelectedKey(null);
@@ -404,15 +404,16 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
                 keyboard, -getPaddingLeft(), -getPaddingTop() + getVerticalCorrection());
         PointerTracker.setKeyDetector(mKeyDetector);
         mMoreKeysKeyboardCache.clear();
-        if (previouslySelectedCode == Constants.CODE_LANGUAGE_SWITCH && keyboard != null) {
-            for (final Key key : keyboard.getSortedKeys()) {
-                if (key.getCode() == Constants.CODE_LANGUAGE_SWITCH
-                        && key.isEnabled() && !key.isSpacer()) {
-                    setDpadSelectedKey(key);
-                    break;
+        if (previouslySelectedCode != Constants.CODE_UNSPECIFIED) {
+            restoreDpadFocus(previouslySelectedCode);
+            if (mDpadSelectedKey == null && Character.isLetter(previouslySelectedCode)) {
+                restoreDpadFocus(Character.toLowerCase(previouslySelectedCode));
+                if (mDpadSelectedKey == null) {
+                    restoreDpadFocus(Character.toUpperCase(previouslySelectedCode));
                 }
             }
         }
+        initializeDpadFocus();
 
         mSpaceKey = keyboard.getKey(Constants.CODE_SPACE);
         final int keyHeight = keyboard.mMostCommonKeyHeight - keyboard.mVerticalGap;
@@ -769,6 +770,22 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         return mTimerHandler.isInDoubleTapShiftKeyTimeout();
     }
 
+    /** Restore the same logical key when the layout is rebuilt after an editor operation. */
+    public void restoreDpadFocus(final int code) {
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard == null) return;
+        for (final Key key : keyboard.getSortedKeys()) {
+            if (key.getCode() == code && key.isEnabled() && !key.isSpacer()) {
+                setDpadSelectedKey(key);
+                // The popup release path may have cleared the pressed graphics without
+                // changing mDpadSelectedKey. Reapply the highlight even for the same object.
+                key.onPressed();
+                invalidateKey(key);
+                return;
+            }
+        }
+    }
+
     /** Returns the key code currently highlighted by the TV remote. */
     public int getDpadSelectedKeyCode() {
         return mDpadSelectedKey == null ? Constants.CODE_UNSPECIFIED : mDpadSelectedKey.getCode();
@@ -803,16 +820,33 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         setDpadSelectedKey(null);
     }
 
+    /** Establish the initial remote highlight without sending a key event. */
+    public void initializeDpadFocus() {
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard != null && mDpadSelectedKey == null) selectInitialDpadKey(keyboard);
+    }
+
     private void selectInitialDpadKey(final Keyboard keyboard) {
-        Key first = null;
+        final float centerX = keyboard.mOccupiedWidth / 2.0f;
+        final float centerY = (keyboard.mOccupiedHeight + keyboard.mTopPadding) / 2.0f;
+        Key best = null;
+        float bestDistance = Float.MAX_VALUE;
+        int bestPriority = Integer.MAX_VALUE;
         for (final Key key : keyboard.getSortedKeys()) {
             if (key.isSpacer() || !key.isEnabled()) continue;
-            if (first == null || key.getY() < first.getY()
-                    || (key.getY() == first.getY() && key.getX() < first.getX())) {
-                first = key;
+            final int code = key.getCode();
+            final int priority = code > 0 && Character.isLetterOrDigit(code) ? 0
+                    : code > Constants.CODE_SPACE ? 1 : 2;
+            final float dx = key.getX() + key.getWidth() / 2.0f - centerX;
+            final float dy = key.getY() + key.getHeight() / 2.0f - centerY;
+            final float distance = dx * dx + dy * dy;
+            if (priority < bestPriority || (priority == bestPriority && distance < bestDistance)) {
+                best = key;
+                bestPriority = priority;
+                bestDistance = distance;
             }
         }
-        setDpadSelectedKey(first);
+        setDpadSelectedKey(best);
     }
 
     /**

@@ -21,14 +21,13 @@ public final class QrboardHttpServer extends Thread {
     private static final String TAG = "QRboardHTTP";
 
     public interface InputSink {
-        void insertText(String text);
-        void deleteBackward(int utf16Length);
-        void replaceText(String text, int cursor);
-        void moveCursor(int cursor);
-        void setSelection(int start, int end);
-        void clearText();
-        void editorAction(String action);
-        void requestShow();
+        boolean insertText(String text);
+        boolean deleteBackward(int utf16Length);
+        boolean replaceText(String text, int cursor);
+        boolean moveCursor(int cursor);
+        boolean setSelection(int start, int end);
+        boolean clearText();
+        boolean editorAction(String action);
         JSONObject getEditorState();
     }
 
@@ -141,7 +140,6 @@ public final class QrboardHttpServer extends Thread {
                 response(out, 403, "text/plain; charset=utf-8", "QR-код устарел или недействителен. Отсканируйте актуальный QR-код на телевизоре.");
                 return;
             }
-            mLastPhoneSeen = System.currentTimeMillis();
 
             if ("GET".equals(method) && (path.equals("/") || path.startsWith("/?")
                     || path.startsWith("/index.html"))) {
@@ -150,41 +148,56 @@ public final class QrboardHttpServer extends Thread {
             }
             if ("GET".equals(method) && path.startsWith("/state")) {
                 final JSONObject stateJson = mSink.getEditorState();
-                response(out, 200, "application/json; charset=utf-8",
-                        stateJson == null ? "{}" : stateJson.toString());
+                if (stateJson == null || !stateJson.has("text")) {
+                    mLastPhoneSeen = 0;
+                    response(out, 409, "application/json; charset=utf-8", "{\"ok\":false}");
+                } else {
+                    mLastPhoneSeen = System.currentTimeMillis();
+                    response(out, 200, "application/json; charset=utf-8", stateJson.toString());
+                }
                 return;
             }
             if ("POST".equals(method) && path.startsWith("/input")) {
                 final JSONObject json = new JSONObject(new String(body, 0, offset,
                         StandardCharsets.UTF_8));
                 final String op = json.optString("op", "");
+                boolean applied = false;
                 if ("insert".equals(op)) {
                     final String text = json.optString("text", "");
-                    if (text.length() <= 4096) mSink.insertText(text);
+                    if (text.length() <= 4096) applied = mSink.insertText(text);
                 } else if ("replace".equals(op)) {
                     final String text = json.optString("text", "");
                     if (text.length() <= 30000) {
-                        mSink.replaceText(text, Math.max(0, Math.min(text.length(),
+                        applied = mSink.replaceText(text, Math.max(0, Math.min(text.length(),
                                 json.optInt("cursor", text.length()))));
                     }
                 } else if ("selection".equals(op)) {
-                    mSink.setSelection(Math.max(0, json.optInt("start", 0)),
+                    applied = mSink.setSelection(Math.max(0, json.optInt("start", 0)),
                             Math.max(0, json.optInt("end", json.optInt("start", 0))));
                 } else if ("cursor".equals(op)) {
-                    mSink.moveCursor(Math.max(0, Math.min(30000, json.optInt("cursor", 0))));
+                    applied = mSink.moveCursor(Math.max(0, Math.min(30000, json.optInt("cursor", 0))));
                 } else if ("delete".equals(op)) {
-                    mSink.deleteBackward(Math.max(1, Math.min(32, json.optInt("count", 1))));
+                    applied = mSink.deleteBackward(Math.max(1, Math.min(32, json.optInt("count", 1))));
                 } else if ("clear".equals(op)) {
-                    mSink.clearText();
+                    applied = mSink.clearText();
                 } else if ("action".equals(op)) {
-                    mSink.editorAction(json.optString("value", "editor"));
+                    applied = mSink.editorAction(json.optString("value", "editor"));
                 } else if ("focus".equals(op)) {
-                    mSink.requestShow();
+                    // Older cached phone pages still send focus during reconnect. Acknowledge
+                    // without opening the keyboard; only the TV/editor may show the IME.
+                    response(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+                    return;
                 } else {
                     response(out, 400, "application/json; charset=utf-8", "{\"ok\":false}");
                     return;
                 }
-                response(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+                if (applied) {
+                    mLastPhoneSeen = System.currentTimeMillis();
+                    response(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+                } else {
+                    mLastPhoneSeen = 0;
+                    response(out, 409, "application/json; charset=utf-8", "{\"ok\":false}");
+                }
                 return;
             }
             response(out, 404, "text/plain; charset=utf-8", "Not found");
@@ -219,7 +232,7 @@ public final class QrboardHttpServer extends Thread {
             final String contentType, final String body) throws IOException {
         final byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         final String status = code == 200 ? "OK" : code == 400 ? "Bad Request"
-                : code == 403 ? "Forbidden" : code == 413 ? "Payload Too Large" : "Not Found";
+                : code == 403 ? "Forbidden" : code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : "Not Found";
         final String headers = "HTTP/1.1 " + code + " " + status + "\r\n"
                 + "Content-Type: " + contentType + "\r\n"
                 + "Content-Length: " + bytes.length + "\r\n"
@@ -247,7 +260,7 @@ public final class QrboardHttpServer extends Thread {
                 + "<div class='actions'><button class='btn' id='enter' disabled>Ввести</button><button class='btn secondary' id='clear'>Очистить</button></div>"
                 + "<div class='status' id='status'>Подключение к ТВ…</div></div><script>"
                 + "const token='" + token + "',ta=document.getElementById('text'),statusEl=document.getElementById('status'),enter=document.getElementById('enter'),clear=document.getElementById('clear');"
-                + "let ready=false,working=false,composing=false,applying=false,actionPending=false,base=null,lastFocusRequest=0,hasLocalDraft=false,tokenInvalid=false,reconnectAfter=0;"
+                + "let ready=false,working=false,composing=false,applying=false,actionPending=false,base=null,hasLocalDraft=false,tokenInvalid=false,reconnectAfter=0;"
                 + "const read=()=>({text:ta.value,cursor:ta.selectionStart,selectionStart:ta.selectionStart,selectionEnd:ta.selectionEnd});"
                 + "const equal=(a,b)=>!!a&&!!b&&a.text===b.text&&a.selectionStart===b.selectionStart&&a.selectionEnd===b.selectionEnd;"
                 + "const clamp=(v,min,max)=>Math.max(min,Math.min(max,v)),num=(v,fallback)=>Number.isFinite(Number(v))?Number(v):fallback;"
@@ -257,14 +270,13 @@ public final class QrboardHttpServer extends Thread {
                 + "function apply(s){applying=true;try{if(ta.value!==s.text)ta.value=s.text;const cursor=clamp(num(s.cursor,0),0,ta.value.length),a=clamp(num(s.selectionStart,cursor),0,ta.value.length),b=clamp(num(s.selectionEnd,cursor),0,ta.value.length),start=Math.min(a,b),end=Math.max(a,b);if(ta.selectionStart!==start||ta.selectionEnd!==end)ta.setSelectionRange(start,end);if(s.actionLabel)enter.textContent=s.actionLabel;base=read();hasLocalDraft=false;}finally{applying=false;}}"
                 + "function setConnected(value){ready=value;ta.disabled=false;enter.disabled=!value;clear.disabled=false;}"
                 + "function setStatus(text,offline){statusEl.textContent=text;statusEl.classList.toggle('offline',!!offline);}"
-                + "async function requestFocus(){if(Date.now()-lastFocusRequest<1200)return;lastFocusRequest=Date.now();await post({op:'focus'});}"
                 + "ta.addEventListener('input',()=>{if(!applying)hasLocalDraft=true;});"
                 + "ta.addEventListener('compositionstart',()=>composing=true);ta.addEventListener('compositionend',()=>{composing=false;hasLocalDraft=true;});"
-                + "async function connect(){await requestFocus();await wait(220);const remote=await pull();const local=read();const pending=hasLocalDraft||(base!==null&&!equal(local,base));if(pending){if(base!==null&&local.text===base.text)await post({op:'selection',start:local.selectionStart,end:local.selectionEnd});else await post({op:'replace',text:local.text,cursor:local.cursor});base=local;hasLocalDraft=false;apply(await pull());}else apply(remote);setConnected(true);setStatus('Подключено');}"
+                + "async function connect(){const remote=await pull();const local=read();const pending=hasLocalDraft||(base!==null&&!equal(local,base));if(pending){if(base!==null&&local.text===base.text)await post({op:'selection',start:local.selectionStart,end:local.selectionEnd});else await post({op:'replace',text:local.text,cursor:local.cursor});base=local;hasLocalDraft=false;apply(await pull());}else apply(remote);setConnected(true);setStatus('Подключено');}"
                 + "async function tick(){if(working||composing||actionPending||tokenInvalid||Date.now()<reconnectAfter)return;working=true;try{if(!ready){await connect();return;}const local=read();if(!equal(local,base)){if(local.text===base.text)await post({op:'selection',start:local.selectionStart,end:local.selectionEnd});else await post({op:'replace',text:local.text,cursor:local.cursor});base=read();hasLocalDraft=false;setStatus('Синхронизировано');}const before=read(),remote=await pull();if(!composing&&equal(read(),before)&&equal(before,base))apply(remote);setStatus('Подключено');}catch(e){setConnected(false);if(e.status===403){tokenInvalid=true;setStatus('QR-код устарел — отсканируйте актуальный код на ТВ',true);}else setStatus('Отключено',true);}finally{working=false;}}"
-                + "enter.addEventListener('click',async()=>{if(!ready||enter.disabled||actionPending)return;actionPending=true;enter.disabled=true;try{while(working)await wait(25);await post({op:'action',value:'editor'});setStatus('Команда отправлена — ожидаю следующее поле…');}catch(e){if(e.status===403){tokenInvalid=true;setStatus('QR-код устарел — отсканируйте актуальный код на ТВ',true);}else setStatus('Отключено',true);}finally{ready=false;reconnectAfter=Date.now()+700;lastFocusRequest=0;actionPending=false;enter.disabled=true;}});"
+                + "enter.addEventListener('click',async()=>{if(!ready||enter.disabled||actionPending)return;actionPending=true;enter.disabled=true;try{while(working)await wait(25);await post({op:'action',value:'editor'});setStatus('Команда отправлена — ожидаю следующее поле…');}catch(e){if(e.status===403){tokenInvalid=true;setStatus('QR-код устарел — отсканируйте актуальный код на ТВ',true);}else setStatus('Отключено',true);}finally{ready=false;reconnectAfter=Date.now()+700;actionPending=false;enter.disabled=true;}});"
                 + "clear.addEventListener('click',async()=>{ta.value='';ta.setSelectionRange(0,0);hasLocalDraft=true;if(ready){try{await post({op:'clear'});base=read();hasLocalDraft=false;setStatus('Поле очищено');}catch(e){setConnected(false);setStatus('Отключено',true);}}else setStatus('Отключено',true);});"
-                + "function resumeConnection(){if(tokenInvalid)return;ready=false;reconnectAfter=0;lastFocusRequest=0;tick();}"
+                + "function resumeConnection(){if(tokenInvalid)return;ready=false;reconnectAfter=0;tick();}"
                 + "window.addEventListener('pageshow',resumeConnection);window.addEventListener('online',resumeConnection);document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeConnection();});"
                 + "setConnected(false);clear.disabled=false;setInterval(tick,400);tick();"
                 + "</script></body></html>";

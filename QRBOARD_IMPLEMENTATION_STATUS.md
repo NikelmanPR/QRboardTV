@@ -111,3 +111,17 @@
 - `Scan Me` and `Connected` status controls use rounded 10 dp backgrounds, restored from the previous rounded status treatment. The QR panel container itself remains square with no rounded corners.
 - Version: `versionCode 40`, `versionName 1.2`, package `com.qrboard`.
 - Static source/XML checks only; Windows Gradle build, signed APK verification, and TV runtime testing are required.
+
+## QRboard TV 1.3 (test candidate)
+
+- Reset the composing state and editor caches for manual cursor/selection operations; suppress pending recorrection until typing resumes.
+- Track the active selection endpoint independently of Android's normalized range. Move by Unicode code points; use selected text for shrinking and outer surrounding text for extending when full text is unavailable.
+- Preserve the originating arrow focus on keyboard rebuild and after editing actions; do not reset focus for same-editor restarts.
+- Android build and device validation still required.
+
+## QRboard TV 1.4 (42)
+
+- Passive QR reconnect; legacy focus requests are acknowledged without opening the IME. Hidden input operations fail rather than report success.
+- Initial DPAD highlight near the center; existing key focus retained on layout rebuilds.
+- Clear-all icon drawn with proportional bold strokes; 300 ms hold unchanged.
+- Public signing certificate unchanged. Hardware testing required before publication.

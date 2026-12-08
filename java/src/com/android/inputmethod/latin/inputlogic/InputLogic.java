@@ -1890,6 +1890,17 @@ public final class InputLogic {
      * @param clearSuggestionStrip whether this method should clear the suggestion strip.
      */
     // TODO: how is this different from startInput ?!
+    /** Synchronizes LatinIME with an explicit QRboard caret or selection operation. */
+    public void resetForQrboardManualEdit(final int start, final int end) {
+        resetComposingState(true /* alsoResetLastComposedWord */);
+        mSpaceState = SpaceState.NONE;
+        mWordBeingCorrectedByCursor = null;
+        mRecapitalizeStatus.stop();
+        mInputLogicHandler.reset();
+        mConnection.resetCachesUponCursorMoveAndReturnSuccess(start, end,
+                false /* shouldFinishComposition */);
+    }
+
     private void resetEntireInputState(final int newSelStart, final int newSelEnd,
             final boolean clearSuggestionStrip) {
         final boolean shouldFinishComposition = mWordComposer.isComposingWord();

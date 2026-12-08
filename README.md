@@ -6,6 +6,14 @@ Android TV keyboard with QR-assisted phone input, DPAD navigation, Russian and E
 
 JDK 17, Android SDK 34, Android NDK r25c, Gradle Wrapper included. Set SDK and NDK paths in local.properties (not tracked). Run `gradlew.bat assembleRelease` on Windows or `bash gradlew assembleRelease` on Linux. The release is unsigned; sign with your own private key using Android SDK apksigner. Never commit the keystore or its password.
 
+## Version 1.4 (42)
+
+BACK closes the keyboard even with a paired phone: QR reconnection observes the visible editor and no longer opens the IME. The phone reconnects automatically when the TV opens the keyboard again. The clear-all icon uses a larger, thicker circle and cross; its 300 ms hold is unchanged. Initial D-pad focus is placed near the center of the active keyboard, with focus retained on existing keys across rebuilds where possible.
+
+## Version 1.3 (41) — internal tested build
+
+Explicit caret movement ends stale composing state before typing, selection tracks a fixed anchor and independent active endpoint in both directions, and DPAD focus remains on the originating cursor arrow after editing actions or keyboard rebuilds.
+
 ## Version 1.2 (40)
 
 Standard QWERTY and East Slavic layout: `?123 | Language | . | , | Space | Left | Right | Enter`. Long OK enters the hinted alternate symbol. Existing arrow editing menus and QR reconnection retained. Independent keyboard and QR transparency controls. Square QR panel with rounded Scan Me / Connected status controls. The browser shows a red `Отключено` state when disconnected. Clear-all requires a 300 ms hold.

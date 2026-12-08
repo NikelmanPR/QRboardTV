@@ -126,6 +126,7 @@ import java.util.Enumeration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -189,17 +190,22 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // QRboard TV text-editing state. Selection is extended with Shift+Left/Right semantics.
     private boolean mQrboardTextSelectionMode;
     private int mQrboardSelectionAnchor = Constants.NOT_A_CURSOR_POSITION;
+    private int mQrboardSelectionActive = Constants.NOT_A_CURSOR_POSITION;
+    private boolean mQrboardManualEditing;
     private static final long QRBOARD_CLEAR_LONG_PRESS_TIMEOUT_MS = 300L;
     private int mQrboardCenterDownKey = Constants.CODE_UNSPECIFIED;
     private final Handler mQrboardMainHandler = new Handler(Looper.getMainLooper());
     private QrboardPanel mQrboardPanel;
     private QrboardHttpServer mQrboardServer;
+    private boolean mQrboardInputViewActive;
     private String mQrboardSessionToken;
     private String mQrboardPairingUrl;
     private static final String QRBOARD_PAIRING_TOKEN_PREF = "qrboard_pairing_token_v1";
     private static final long QRBOARD_HIDDEN_SESSION_GRACE_MS = 120000L;
     private final Runnable mQrboardStopAfterHiddenGrace = new Runnable() {
-        @Override public void run() { stopQrboardServer(); }
+        @Override public void run() {
+            if (!mQrboardInputViewActive || !isInputViewShown()) stopQrboardServer();
+        }
     };
     private final Runnable mQrboardConnectionMonitor = new Runnable() {
         @Override public void run() {
@@ -354,11 +360,13 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 }
                 break;
             case MSG_RESUME_SUGGESTIONS:
+                if (latinIme.mQrboardManualEditing) break;
                 latinIme.mInputLogic.restartSuggestionsOnWordTouchedByCursor(
                         latinIme.mSettings.getCurrent(), false /* forStartInput */,
                         latinIme.mKeyboardSwitcher.getCurrentKeyboardScriptId());
                 break;
             case MSG_RESUME_SUGGESTIONS_FOR_START_INPUT:
+                if (latinIme.mQrboardManualEditing) break;
                 latinIme.mInputLogic.restartSuggestionsOnWordTouchedByCursor(
                         latinIme.mSettings.getCurrent(), true /* forStartInput */,
                         latinIme.mKeyboardSwitcher.getCurrentKeyboardScriptId());
@@ -459,6 +467,12 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
         public void cancelUpdateSuggestionStrip() {
             removeMessages(MSG_UPDATE_SUGGESTION_STRIP);
+        }
+
+        public void cancelQrboardRecorrection() {
+            cancelUpdateSuggestionStrip();
+            removeMessages(MSG_RESUME_SUGGESTIONS);
+            removeMessages(MSG_RESUME_SUGGESTIONS_FOR_START_INPUT);
         }
 
         public boolean hasPendingUpdateSuggestions() {
@@ -956,11 +970,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onStartInput(final EditorInfo editorInfo, final boolean restarting) {
-        if (isQrboardSafeEditor(editorInfo)) {
-            // Keep the same QR pairing/server session when the user moves to another safe field.
-            // This lets an already paired phone page reconnect without scanning the QR again.
-            mQrboardMainHandler.removeCallbacks(mQrboardStopAfterHiddenGrace);
-        } else {
+        // Preserve the pairing token, but do not extend the hidden-server grace period merely
+        // because another safe editor receives focus. onStartInputView cancels the stop timer.
+        if (!isQrboardSafeEditor(editorInfo)) {
             // Never leave remote text entry available for password or otherwise unsafe fields.
             stopQrboardServer();
         }
@@ -969,12 +981,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onStartInputView(final EditorInfo editorInfo, final boolean restarting) {
+        mQrboardInputViewActive = true;
         mQrboardMainHandler.removeCallbacks(mQrboardStopAfterHiddenGrace);
         cancelTvDpadLongPress();
-        resetQrboardSelectionState();
-        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
-        if (mainKeyboardView != null) {
-            mainKeyboardView.clearDpadSelection();
+        // A restart of the same editor (e.g. after a context-menu operation) is not a new field.
+        if (!restarting) {
+            resetQrboardSelectionState();
+            mQrboardManualEditing = false;
+            final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
+            if (mainKeyboardView != null) mainKeyboardView.clearDpadSelection();
         }
         mHandler.onStartInputView(editorInfo, restarting);
         mStatsUtilsManager.onStartInputView();
@@ -982,9 +997,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onFinishInputView(final boolean finishingInput) {
+        mQrboardInputViewActive = false;
         scheduleQrboardServerStop();
         cancelTvDpadLongPress();
         resetQrboardSelectionState();
+        mQrboardManualEditing = false;
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.clearDpadSelection();
@@ -997,6 +1014,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onFinishInput() {
+        mQrboardInputViewActive = false;
         // Search/Enter commonly finishes one editor before the next field is opened.
         // Keep the HTTP endpoint alive briefly; onStartInput cancels this stop for a new
         // safe field. The pairing token remains stable even if the grace period expires.
@@ -1208,6 +1226,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
         updateQrboardPanel(editorInfo);
         applyQrboardTransparency();
+        mainKeyboardView.initializeDpadFocus();
 
         if (TRACE) Debug.startMethodTracing("/data/trace/latinime");
     }
@@ -1215,12 +1234,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     @Override
     public void onWindowShown() {
         super.onWindowShown();
+        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
+        if (mainKeyboardView != null) mainKeyboardView.initializeDpadFocus();
         applyQrboardTransparency();
         updateNavigationBarColor();
     }
 
     @Override
     public void onWindowHidden() {
+        mQrboardInputViewActive = false;
         cancelTvDpadLongPress();
         scheduleQrboardServerStop();
         super.onWindowHidden();
@@ -1241,7 +1263,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     }
 
     void onFinishInputViewInternal(final boolean finishingInput) {
-        scheduleQrboardServerStop();
+        if (!mQrboardInputViewActive) scheduleQrboardServerStop();
         super.onFinishInputView(finishingInput);
         cleanupInternalStateForFinishInput();
     }
@@ -1274,6 +1296,13 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         // view is not displayed we have no means of showing suggestions anyway, and if it is then
         // we want to show suggestions anyway.
         final SettingsValues settingsValues = mSettings.getCurrent();
+        if (isInputViewShown() && mQrboardManualEditing) {
+            if (!mInputLogic.mConnection.isBelatedExpectedUpdate(oldSelStart, newSelStart,
+                    oldSelEnd, newSelEnd)) {
+                mInputLogic.resetForQrboardManualEdit(newSelStart, newSelEnd);
+            }
+            return;
+        }
         if (isInputViewShown()
                 && mInputLogic.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                         settingsValues)) {
@@ -1590,6 +1619,58 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private void resetQrboardSelectionState() {
         mQrboardTextSelectionMode = false;
         mQrboardSelectionAnchor = Constants.NOT_A_CURSOR_POSITION;
+        mQrboardSelectionActive = Constants.NOT_A_CURSOR_POSITION;
+    }
+
+    // ExtractedText offsets are relative to its startOffset. Keep the actual editor selection
+    // separate from the active end of a selection; editors may normalize reversed ranges.
+    private ExtractedText getQrboardExtractedText(final InputConnection input) {
+        final ExtractedTextRequest request = new ExtractedTextRequest();
+        request.hintMaxChars = 100000;
+        request.hintMaxLines = 10000;
+        return input.getExtractedText(request, 0);
+    }
+
+    private int[] getQrboardSelection(final ExtractedText extracted) {
+        if (extracted != null && extracted.text != null && extracted.startOffset >= 0
+                && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0
+                && extracted.selectionStart <= extracted.text.length()
+                && extracted.selectionEnd <= extracted.text.length()
+                && extracted.partialStartOffset < 0) {
+            return new int[] {extracted.startOffset + extracted.selectionStart,
+                    extracted.startOffset + extracted.selectionEnd};
+        }
+        return new int[] {mInputLogic.mConnection.getExpectedSelectionStart(),
+                mInputLogic.mConnection.getExpectedSelectionEnd()};
+    }
+
+    private void prepareQrboardManualEdit(final InputConnection input) {
+        mQrboardManualEditing = true;
+        mHandler.cancelQrboardRecorrection();
+        // Finish composition before moving the caret, not after. Otherwise a composing word
+        // retained by LatinIME can move the caret back to the end on the next key press.
+        input.finishComposingText();
+        final int[] selection = getQrboardSelection(getQrboardExtractedText(input));
+        mInputLogic.resetForQrboardManualEdit(selection[0], selection[1]);
+    }
+
+    private void syncQrboardManualEdit(final InputConnection input) {
+        final int[] selection = getQrboardSelection(getQrboardExtractedText(input));
+        mInputLogic.resetForQrboardManualEdit(selection[0], selection[1]);
+    }
+
+    private boolean setQrboardManualSelection(final InputConnection input,
+            final int start, final int end) {
+        if (!input.setSelection(start, end)) return false;
+        mInputLogic.resetForQrboardManualEdit(start, end);
+        return true;
+    }
+
+    private void finishQrboardManualEditing() {
+        final InputConnection input = getCurrentInputConnection();
+        if (input != null) prepareQrboardManualEdit(input);
+        resetQrboardSelectionState();
+        mQrboardManualEditing = false;
     }
 
     private boolean handleQrboardEditingKey(final int code) {
@@ -1627,51 +1708,58 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     }
 
     private void moveQrboardCursor(final boolean toRight) {
-        final RichInputConnection connection = mInputLogic.mConnection;
-        final int selectionStart = connection.getExpectedSelectionStart();
-        final int selectionEnd = connection.getExpectedSelectionEnd();
-        if (selectionStart < 0 || selectionEnd < 0) {
+        final InputConnection input = getCurrentInputConnection();
+        if (input == null) return;
+        final ExtractedText extracted = getQrboardExtractedText(input);
+        final int[] selection = getQrboardSelection(extracted);
+        final int start = selection[0];
+        final int end = selection[1];
+        if (start < 0 || end < 0) {
             sendQrboardEditorArrow(toRight, mQrboardTextSelectionMode);
             return;
         }
-
-        // A normal arrow press collapses an existing selection to the corresponding edge.
-        if (!mQrboardTextSelectionMode && selectionStart != selectionEnd) {
-            final int collapsePosition = toRight
-                    ? Math.max(selectionStart, selectionEnd)
-                    : Math.min(selectionStart, selectionEnd);
-            connection.setSelection(collapsePosition, collapsePosition);
+        final int low = Math.min(start, end);
+        final int high = Math.max(start, end);
+        if (!mQrboardTextSelectionMode && low != high) {
+            final int position = toRight ? high : low;
+            setQrboardManualSelection(input, position, position);
             return;
         }
 
-        final int cursorPosition = selectionEnd;
-        final InputConnection inputConnection = getCurrentInputConnection();
-        if (inputConnection == null) return;
-        // Query the editor directly. RichInputConnection's text-before-cursor cache is anchored
-        // at selectionStart, while a reversed selection moves the active endpoint to selectionEnd.
-        final CharSequence adjacentText = toRight
-                ? inputConnection.getTextAfterCursor(2, 0)
-                : inputConnection.getTextBeforeCursor(2, 0);
-        if (adjacentText == null || adjacentText.length() == 0) {
-            return;
+        // Maintain the anchor and active end independently of the editor's range ordering.
+        if (mQrboardTextSelectionMode && (mQrboardSelectionAnchor < 0
+                || mQrboardSelectionActive < 0
+                || !QrboardCursorMath.matchesRange(mQrboardSelectionAnchor,
+                        mQrboardSelectionActive, low, high))) {
+            mQrboardSelectionAnchor = start;
+            mQrboardSelectionActive = end;
         }
-
-        final int delta;
-        if (toRight) {
-            delta = Character.charCount(Character.codePointAt(adjacentText, 0));
+        final int cursor = mQrboardTextSelectionMode ? mQrboardSelectionActive : end;
+        final int next;
+        if (extracted != null && extracted.text != null && extracted.partialStartOffset < 0
+                && cursor >= extracted.startOffset
+                && cursor <= extracted.startOffset + extracted.text.length()
+                && (toRight ? cursor < extracted.startOffset + extracted.text.length()
+                            : cursor > extracted.startOffset)) {
+            next = extracted.startOffset + QrboardCursorMath.step(extracted.text,
+                    cursor - extracted.startOffset, toRight);
         } else {
-            delta = -Character.charCount(
-                    Character.codePointBefore(adjacentText, adjacentText.length()));
+            // getTextBeforeCursor/getTextAfterCursor refer to the outside of the selection,
+            // not necessarily its active endpoint. For movement inside the selection use
+            // the selected text itself, and for extension use the corresponding outside edge.
+            final boolean inside = low != high && (toRight ? cursor == low : cursor == high);
+            final CharSequence adjacent = inside ? input.getSelectedText(0)
+                    : toRight ? input.getTextAfterCursor(2, 0) : input.getTextBeforeCursor(2, 0);
+            next = QrboardCursorMath.stepAdjacent(cursor, adjacent, toRight);
         }
-        final int newPosition = cursorPosition + delta;
-
+        if (next == cursor || next < 0) return;
         if (mQrboardTextSelectionMode) {
-            if (mQrboardSelectionAnchor < 0) {
-                mQrboardSelectionAnchor = cursorPosition;
+            if (setQrboardManualSelection(input, Math.min(mQrboardSelectionAnchor, next),
+                    Math.max(mQrboardSelectionAnchor, next))) {
+                mQrboardSelectionActive = next;
             }
-            connection.setSelection(mQrboardSelectionAnchor, newPosition);
         } else {
-            connection.setSelection(newPosition, newPosition);
+            setQrboardManualSelection(input, next, next);
         }
     }
 
@@ -1688,28 +1776,32 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     }
 
     private void startQrboardTextSelection() {
-        final RichInputConnection connection = mInputLogic.mConnection;
-        final int cursorPosition = connection.getExpectedSelectionEnd();
-        if (cursorPosition < 0) {
+        final InputConnection input = getCurrentInputConnection();
+        if (input == null) return;
+        final int[] selection = getQrboardSelection(getQrboardExtractedText(input));
+        final int cursor = selection[1];
+        if (cursor < 0) {
             Toast.makeText(this, "Не удалось определить позицию курсора",
                     Toast.LENGTH_SHORT).show();
             return;
         }
-        if (connection.hasSelection()) {
-            connection.setSelection(cursorPosition, cursorPosition);
-        }
-        mQrboardSelectionAnchor = cursorPosition;
+        if (selection[0] != cursor && !setQrboardManualSelection(input, cursor, cursor)) return;
+        mQrboardSelectionAnchor = cursor;
+        mQrboardSelectionActive = cursor;
         mQrboardTextSelectionMode = true;
         Toast.makeText(this, "Выделение: используйте стрелки влево и вправо",
                 Toast.LENGTH_SHORT).show();
     }
 
     private void cancelQrboardTextSelection(final boolean collapseSelection) {
-        if (collapseSelection && mInputLogic.mConnection.hasSelection()) {
-            final int activePosition = mInputLogic.mConnection.getExpectedSelectionEnd();
-            if (activePosition >= 0) {
-                mInputLogic.mConnection.setSelection(activePosition, activePosition);
-            }
+        final InputConnection input = getCurrentInputConnection();
+        if (collapseSelection && input != null) {
+            if (!mQrboardManualEditing) prepareQrboardManualEdit(input);
+            final int[] selection = getQrboardSelection(getQrboardExtractedText(input));
+            final int active = QrboardCursorMath.matchesRange(mQrboardSelectionAnchor,
+                    mQrboardSelectionActive, selection[0], selection[1])
+                    ? mQrboardSelectionActive : selection[1];
+            if (active >= 0) setQrboardManualSelection(input, active, active);
         }
         resetQrboardSelectionState();
     }
@@ -1900,16 +1992,16 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mQrboardSessionToken = sessionToken;
         mQrboardServer = new QrboardHttpServer(pairingToken, ip,
                 new QrboardHttpServer.InputSink() {
-            @Override public void insertText(final String text) {
-                runQrboardOnMainAndWait(sessionToken, () -> {
+            @Override public boolean insertText(final String text) {
+                return runQrboardOnMainAndWait(sessionToken, () -> {
                     final InputConnection connection = getCurrentInputConnection();
                     if (connection != null && isQrboardSafeEditor(getCurrentInputEditorInfo())) {
                         connection.commitText(text, 1);
                     }
                 });
             }
-            @Override public void deleteBackward(final int utf16Length) {
-                runQrboardOnMainAndWait(sessionToken, () -> {
+            @Override public boolean deleteBackward(final int utf16Length) {
+                return runQrboardOnMainAndWait(sessionToken, () -> {
                     final InputConnection connection = getCurrentInputConnection();
                     if (connection == null || !isQrboardSafeEditor(getCurrentInputEditorInfo())) return;
                     final CharSequence selected = connection.getSelectedText(0);
@@ -1917,29 +2009,20 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                     else connection.deleteSurroundingText(utf16Length, 0);
                 });
             }
-            @Override public void replaceText(final String text, final int cursor) {
-                runQrboardOnMainAndWait(sessionToken, () -> replaceQrboardEditorText(text, cursor));
+            @Override public boolean replaceText(final String text, final int cursor) {
+                return runQrboardOnMainAndWait(sessionToken, () -> replaceQrboardEditorText(text, cursor));
             }
-            @Override public void moveCursor(final int cursor) {
-                runQrboardOnMainAndWait(sessionToken, () -> moveQrboardRemoteCursor(cursor));
+            @Override public boolean moveCursor(final int cursor) {
+                return runQrboardOnMainAndWait(sessionToken, () -> moveQrboardRemoteCursor(cursor));
             }
-            @Override public void setSelection(final int start, final int end) {
-                runQrboardOnMainAndWait(sessionToken, () -> setQrboardEditorSelection(start, end));
+            @Override public boolean setSelection(final int start, final int end) {
+                return runQrboardOnMainAndWait(sessionToken, () -> setQrboardEditorSelection(start, end));
             }
-            @Override public void clearText() {
-                runQrboardOnMainAndWait(sessionToken, () -> clearQrboardEditorText());
+            @Override public boolean clearText() {
+                return runQrboardOnMainAndWait(sessionToken, () -> clearQrboardEditorText());
             }
-            @Override public void editorAction(final String action) {
-                runQrboardOnMainAndWait(sessionToken, () -> performQrboardEditorAction(action));
-            }
-            @Override public void requestShow() {
-                mQrboardMainHandler.post(() -> {
-                    if (sessionToken.equals(mQrboardSessionToken)
-                            && getCurrentInputConnection() != null
-                            && isQrboardSafeEditor(getCurrentInputEditorInfo())) {
-                        requestShowSelf(0);
-                    }
-                });
+            @Override public boolean editorAction(final String action) {
+                return runQrboardOnMainAndWait(sessionToken, () -> performQrboardEditorAction(action));
             }
             @Override public org.json.JSONObject getEditorState() {
                 final AtomicReference<org.json.JSONObject> result = new AtomicReference<>();
@@ -1985,22 +2068,35 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mQrboardPairingUrl = null;
     }
 
-    private void runQrboardOnMainAndWait(final String sessionToken, final Runnable action) {
+    private boolean isQrboardEditorActive(final String sessionToken) {
+        return mQrboardInputViewActive && sessionToken.equals(mQrboardSessionToken)
+                && isInputViewShown() && getCurrentInputConnection() != null
+                && isQrboardSafeEditor(getCurrentInputEditorInfo());
+    }
+
+    private boolean runQrboardOnMainAndWait(final String sessionToken, final Runnable action) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (sessionToken.equals(mQrboardSessionToken) && isInputViewShown()
-                    && isQrboardSafeEditor(getCurrentInputEditorInfo())) action.run();
-            return;
+            if (!isQrboardEditorActive(sessionToken)) return false;
+            action.run();
+            return true;
         }
         final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicBoolean applied = new AtomicBoolean(false);
+        final AtomicBoolean expired = new AtomicBoolean(false);
         mQrboardMainHandler.post(() -> {
             try {
-                if (sessionToken.equals(mQrboardSessionToken) && isInputViewShown()
-                        && isQrboardSafeEditor(getCurrentInputEditorInfo())) action.run();
+                if (!expired.get() && isQrboardEditorActive(sessionToken)) {
+                    action.run();
+                    applied.set(true);
+                }
             } catch (Exception e) { Log.w(TAG, "QRboard editor operation failed", e); }
             finally { latch.countDown(); }
         });
-        try { latch.await(1500L, TimeUnit.MILLISECONDS); }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        try {
+            if (latch.await(1500L, TimeUnit.MILLISECONDS)) return applied.get();
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        expired.set(true);
+        return false;
     }
 
     private void moveQrboardRemoteCursor(final int cursor) {
@@ -2204,8 +2300,28 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     @Override
     public void onCodeInput(final int codePoint, final int x, final int y,
             final boolean isKeyRepeat) {
-        if (handleQrboardEditingKey(codePoint)) {
-            return;
+        if (isQrboardEditingKey(codePoint)) {
+            final MainKeyboardView view = mKeyboardSwitcher.getMainKeyboardView();
+            final int focus = view == null ? Constants.CODE_UNSPECIFIED
+                    : view.getDpadSelectedKeyCode();
+            final InputConnection input = getCurrentInputConnection();
+            if (input != null && codePoint != Constants.CODE_CLEAR_ALL
+                    && !mQrboardManualEditing) {
+                prepareQrboardManualEdit(input);
+            }
+            if (handleQrboardEditingKey(codePoint)) {
+                // Direct caret changes already synchronize the cache. Context-menu edits can
+                // change the text or selection asynchronously, so read back their result.
+                if (input != null && (codePoint == Constants.CODE_SELECT_ALL
+                        || codePoint == Constants.CODE_COPY || codePoint == Constants.CODE_CUT
+                        || codePoint == Constants.CODE_PASTE)) {
+                    syncQrboardManualEdit(input);
+                }
+                final MainKeyboardView current = mKeyboardSwitcher.getMainKeyboardView();
+                if (current != null && (focus == Constants.CODE_CURSOR_LEFT
+                        || focus == Constants.CODE_CURSOR_RIGHT)) current.restoreDpadFocus(focus);
+                return;
+            }
         }
         // TODO: this processing does not belong inside LatinIME, the caller should be doing this.
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
@@ -2224,6 +2340,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // This method is public for testability of LatinIME, but also in the future it should
     // completely replace #onCodeInput.
     public void onEvent(@Nonnull final Event event) {
+        if (mQrboardManualEditing && (event.mCodePoint > 0
+                || event.mKeyCode == Constants.CODE_DELETE)) finishQrboardManualEditing();
         if (Constants.CODE_SHORTCUT == event.mKeyCode) {
             mRichImm.switchToShortcutIme(this);
         }
@@ -2256,6 +2374,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // Called from PointerTracker through the KeyboardActionListener interface
     @Override
     public void onTextInput(final String rawText) {
+        if (mQrboardManualEditing) finishQrboardManualEditing();
         // TODO: have the keyboard pass the correct key code when we need it.
         final Event event = Event.createSoftwareTextEvent(rawText, Constants.CODE_OUTPUT_TEXT);
         final InputTransaction completeInputTransaction =

@@ -123,6 +123,7 @@ public class KeyboardView extends View {
     private final Canvas mOffscreenCanvas = new Canvas();
     @Nonnull
     private final Paint mPaint = new Paint();
+    private final Paint mQrboardClearPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics mFontMetrics = new Paint.FontMetrics();
 
     public KeyboardView(final Context context, final AttributeSet attrs) {
@@ -384,6 +385,29 @@ public class KeyboardView extends View {
         final int keyHeight = key.getHeight();
         final float centerX = keyWidth * 0.5f;
         final float centerY = keyHeight * 0.5f;
+
+        // A drawn clear-all icon keeps a consistent visual weight across fonts and themes.
+        if (key.getCode() == Constants.CODE_CLEAR_ALL) {
+            if (!key.isEnabled()) return;
+            final Paint clearPaint = mQrboardClearPaint;
+            clearPaint.clearShadowLayer();
+            clearPaint.setAntiAlias(true);
+            clearPaint.setStyle(Paint.Style.STROKE);
+            clearPaint.setStrokeCap(Paint.Cap.ROUND);
+            clearPaint.setColor(key.selectTextColor(params));
+            blendAlpha(clearPaint, params.mAnimAlpha);
+            final float diameter = Math.min(keyWidth, keyHeight) * 0.52f;
+            final float stroke = diameter * 0.105f;
+            clearPaint.setStrokeWidth(stroke);
+            final float radius = (diameter - stroke) / 2.0f;
+            final float cross = radius * 0.64f;
+            canvas.drawCircle(centerX, centerY, radius, clearPaint);
+            canvas.drawLine(centerX - cross, centerY - cross,
+                    centerX + cross, centerY + cross, clearPaint);
+            canvas.drawLine(centerX + cross, centerY - cross,
+                    centerX - cross, centerY + cross, clearPaint);
+            return;
+        }
 
         // Draw key label.
         final Keyboard keyboard = getKeyboard();
