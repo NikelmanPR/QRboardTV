@@ -67,6 +67,9 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     private static final float DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.0f;
 
     private final ViewGroup mSuggestionsStrip;
+    private final ViewGroup mSuggestionsWordsStrip;
+    private final TextView mCarouselLeftArrow;
+    private final TextView mCarouselRightArrow;
     private final ImageButton mVoiceKey;
     private final View mImportantNoticeStrip;
     MainKeyboardView mMainKeyboardView;
@@ -78,10 +81,19 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     private final ArrayList<TextView> mWordViews = new ArrayList<>();
     private final ArrayList<TextView> mDebugInfoViews = new ArrayList<>();
     private final ArrayList<View> mDividerViews = new ArrayList<>();
+    private final ArrayList<Integer> mCarouselCandidateIndices = new ArrayList<>();
 
     Listener mListener;
     private SuggestedWords mSuggestedWords = SuggestedWords.getEmptyInstance();
     private int mStartIndexOfMoreSuggestions;
+    private boolean mDpadFocusActive;
+    private boolean mLastSuggestionsRtl;
+    private int mLastSuggestionLayoutWidth = -1;
+    private boolean mRelayoutSuggestionsPosted;
+    private int mDpadFocusedPosition = -1;
+    private int mCarouselStartOffset;
+    private boolean mIsWordCarousel;
+    private int mSavedKeyboardDpadKeyCode = Constants.CODE_UNSPECIFIED;
 
     private final SuggestionStripLayoutHelper mLayoutHelper;
     private final StripVisibilityGroup mStripVisibilityGroup;
@@ -139,6 +151,9 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
         inflater.inflate(R.layout.suggestions_strip, this);
 
         mSuggestionsStrip = (ViewGroup)findViewById(R.id.suggestions_strip);
+        mSuggestionsWordsStrip = (ViewGroup)findViewById(R.id.suggestions_words_strip);
+        mCarouselLeftArrow = (TextView)findViewById(R.id.suggestion_carousel_left);
+        mCarouselRightArrow = (TextView)findViewById(R.id.suggestion_carousel_right);
         mVoiceKey = (ImageButton)findViewById(R.id.suggestions_strip_voice_key);
         mImportantNoticeStrip = findViewById(R.id.important_notice_strip);
         mStripVisibilityGroup = new StripVisibilityGroup(this, mSuggestionsStrip,
@@ -160,6 +175,15 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
 
         mLayoutHelper = new SuggestionStripLayoutHelper(
                 context, attrs, defStyle, mWordViews, mDividerViews, mDebugInfoViews);
+        final int arrowColor = mWordViews.get(0).getCurrentTextColor();
+        mCarouselLeftArrow.setTextColor(arrowColor);
+        mCarouselRightArrow.setTextColor(arrowColor);
+        mCarouselLeftArrow.setContentDescription(
+                getResources().getString(R.string.suggestion_carousel_previous));
+        mCarouselRightArrow.setContentDescription(
+                getResources().getString(R.string.suggestion_carousel_next));
+        mCarouselLeftArrow.setOnClickListener(this);
+        mCarouselRightArrow.setOnClickListener(this);
 
         mMoreSuggestionsContainer = inflater.inflate(R.layout.more_suggestions, null);
         mMoreSuggestionsView = (MoreSuggestionsView)mMoreSuggestionsContainer
@@ -190,19 +214,259 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     }
 
     public void updateVisibility(final boolean shouldBeVisible, final boolean isFullscreenMode) {
-        final int visibility = shouldBeVisible ? VISIBLE : (isFullscreenMode ? GONE : INVISIBLE);
+        final int visibility = shouldBeVisible ? VISIBLE : GONE;
         setVisibility(visibility);
+        if (visibility != VISIBLE) clearDpadFocus();
         final SettingsValues currentSettingsValues = Settings.getInstance().getCurrent();
         mVoiceKey.setVisibility(currentSettingsValues.mShowsVoiceInputKey ? VISIBLE : INVISIBLE);
+        final int voiceReserve = currentSettingsValues.mShowsVoiceInputKey
+                ? getResources().getDimensionPixelSize(R.dimen.config_suggestions_strip_edge_key_width)
+                : 0;
+        mSuggestionsStrip.setPadding(mSuggestionsStrip.getPaddingLeft(),
+                mSuggestionsStrip.getPaddingTop(), voiceReserve,
+                mSuggestionsStrip.getPaddingBottom());
     }
 
     public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage) {
-        clear();
+        final boolean restoreDpadFocus = mDpadFocusActive;
+        final int previousPosition = mDpadFocusedPosition;
+        clearContents();
+        mLastSuggestionsRtl = isRtlLanguage;
+        mLastSuggestionLayoutWidth = mSuggestionsWordsStrip.getWidth();
         mStripVisibilityGroup.setLayoutDirection(isRtlLanguage);
         mSuggestedWords = suggestedWords;
+        mCarouselStartOffset = 0;
+        mCarouselCandidateIndices.clear();
+        mIsWordCarousel = !mSuggestedWords.isPunctuationSuggestions();
         mStartIndexOfMoreSuggestions = mLayoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
-                getContext(), mSuggestedWords, mSuggestionsStrip, this);
+                getContext(), mSuggestedWords, mSuggestionsWordsStrip, this);
+        if (mIsWordCarousel) {
+            buildCarouselCandidateOrder();
+        }
+        updateCarouselArrows();
         mStripVisibilityGroup.showSuggestionsStrip();
+        final boolean[] visibleSlots = getAvailableDpadSuggestions();
+        int visibleCount = 0;
+        for (final boolean slot : visibleSlots) if (slot) visibleCount++;
+        android.util.Log.i("QRboardSuggest", "layout width=" + mLastSuggestionLayoutWidth
+                + " visibleSlots=" + visibleCount + " candidates="
+                + mCarouselCandidateIndices.size());
+        if (restoreDpadFocus) {
+            final boolean[] available = getAvailableDpadSuggestions();
+            final int restorePosition = previousPosition >= 0
+                    && previousPosition < available.length && available[previousPosition]
+                    ? previousPosition
+                    : SuggestionDpadNavigator.findInitialPosition(available);
+            if (restorePosition >= 0) {
+                focusDpadSuggestion(restorePosition);
+            } else {
+                clearDpadFocus();
+            }
+        }
+    }
+
+    private void buildCarouselCandidateOrder() {
+        final int visibleSlots = mLayoutHelper.getSuggestionsCountInStrip();
+        for (int position = 0; position < visibleSlots; position++) {
+            final Object tag = mWordViews.get(position).getTag();
+            if (tag instanceof Integer) {
+                final Integer index = (Integer)tag;
+                if (!mCarouselCandidateIndices.contains(index)) {
+                    mCarouselCandidateIndices.add(index);
+                }
+            }
+        }
+        for (int index = mStartIndexOfMoreSuggestions; index < mSuggestedWords.size(); index++) {
+            final Integer candidate = Integer.valueOf(index);
+            if (!mCarouselCandidateIndices.contains(candidate)) {
+                mCarouselCandidateIndices.add(candidate);
+            }
+        }
+    }
+
+    private void updateCarouselArrows() {
+        if (!mIsWordCarousel || mCarouselCandidateIndices.isEmpty()) {
+            mCarouselLeftArrow.setVisibility(INVISIBLE);
+            mCarouselRightArrow.setVisibility(INVISIBLE);
+            return;
+        }
+        final int slots = mLayoutHelper.getSuggestionsCountInStrip();
+        mCarouselLeftArrow.setVisibility(mCarouselStartOffset > 0 ? VISIBLE : INVISIBLE);
+        mCarouselRightArrow.setVisibility(
+                mCarouselStartOffset + slots < mCarouselCandidateIndices.size()
+                        ? VISIBLE : INVISIBLE);
+    }
+
+    private void renderCarouselPage() {
+        if (!mIsWordCarousel) return;
+        if (mDpadFocusedPosition >= 0 && mDpadFocusedPosition < mWordViews.size()) {
+            final TextView oldFocus = mWordViews.get(mDpadFocusedPosition);
+            oldFocus.setPressed(false);
+            oldFocus.setSelected(false);
+        }
+        mLayoutHelper.layoutCarouselPage(getContext(), mSuggestedWords,
+                mSuggestionsWordsStrip, mCarouselCandidateIndices, mCarouselStartOffset);
+        updateCarouselArrows();
+    }
+
+    private int getFocusedCandidateOffset() {
+        if (mDpadFocusedPosition < 0 || mDpadFocusedPosition >= mWordViews.size()) return -1;
+        final Object tag = mWordViews.get(mDpadFocusedPosition).getTag();
+        return tag instanceof Integer ? mCarouselCandidateIndices.indexOf((Integer)tag) : -1;
+    }
+
+    private void moveCarouselBy(final int delta) {
+        if (!mIsWordCarousel || mCarouselCandidateIndices.isEmpty()) return;
+        final int slots = mLayoutHelper.getSuggestionsCountInStrip();
+        final int maxStart = Math.max(0, mCarouselCandidateIndices.size() - slots);
+        final int newStart = Math.max(0, Math.min(maxStart, mCarouselStartOffset + delta));
+        if (newStart == mCarouselStartOffset) return;
+        final int focusedCandidate = mDpadFocusActive ? getFocusedCandidateOffset() : -1;
+        mCarouselStartOffset = newStart;
+        renderCarouselPage();
+        if (focusedCandidate >= 0) {
+            final int newPosition = Math.max(0, Math.min(slots - 1,
+                    focusedCandidate - mCarouselStartOffset));
+            focusDpadSuggestion(newPosition);
+        }
+    }
+
+    private boolean[] getAvailableDpadSuggestions() {
+        final int slots = mLayoutHelper.getVisibleSlotCount(mSuggestedWords);
+        final boolean[] available = new boolean[Math.min(slots, mWordViews.size())];
+        for (int i = 0; i < available.length; i++) {
+            final TextView word = mWordViews.get(i);
+            available[i] = word.getParent() == mSuggestionsWordsStrip
+                    && word.getTag() instanceof Integer && word.isEnabled()
+                    && word.getText() != null && word.getText().length() > 0;
+        }
+        return available;
+    }
+
+    private void focusDpadSuggestion(final int position) {
+        final boolean[] available = getAvailableDpadSuggestions();
+        if (position < 0 || position >= available.length || !available[position]) return;
+        if (!mDpadFocusActive) {
+            mSavedKeyboardDpadKeyCode = mMainKeyboardView == null
+                    ? Constants.CODE_UNSPECIFIED : mMainKeyboardView.getDpadSelectedKeyCode();
+        }
+        if (mMainKeyboardView != null) mMainKeyboardView.clearDpadSelection();
+        if (mDpadFocusedPosition >= 0 && mDpadFocusedPosition < mWordViews.size()) {
+            final TextView previous = mWordViews.get(mDpadFocusedPosition);
+            previous.setPressed(false);
+            previous.setSelected(false);
+        }
+        mDpadFocusActive = true;
+        mDpadFocusedPosition = position;
+        final TextView focused = mWordViews.get(position);
+        // A dedicated selected state is used for TV DPAD navigation. The old AOSP
+        // pressed-only selector was almost invisible on QRboard's light keyboard theme.
+        focused.setSelected(true);
+        focused.setPressed(true);
+        focused.refreshDrawableState();
+    }
+
+    public boolean canEnterDpadFocus() {
+        return getVisibility() == VISIBLE && mSuggestionsStrip.getVisibility() == VISIBLE
+                && SuggestionDpadNavigator.findInitialPosition(getAvailableDpadSuggestions()) >= 0;
+    }
+
+    public boolean enterDpadFocus() {
+        if (!canEnterDpadFocus()) return false;
+        final int initial = SuggestionDpadNavigator.findInitialPosition(
+                getAvailableDpadSuggestions());
+        focusDpadSuggestion(initial);
+        return mDpadFocusActive;
+    }
+
+    public boolean isDpadFocusActive() {
+        return mDpadFocusActive && mDpadFocusedPosition >= 0;
+    }
+
+    /** Handles arrows while the remote highlight is on the suggestion strip. */
+    public boolean handleDpadKey(final int keyCode) {
+        if (!isDpadFocusActive()) return false;
+        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+            clearDpadFocus();
+            return true;
+        }
+        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) return true;
+        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+            final boolean physicalRight = keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+            final boolean rtl = ViewCompat.getLayoutDirection(this)
+                    == ViewCompat.LAYOUT_DIRECTION_RTL;
+            if (mIsWordCarousel && !mCarouselCandidateIndices.isEmpty()) {
+                final int currentOffset = getFocusedCandidateOffset();
+                if (currentOffset < 0) return true;
+                final int step = (physicalRight != rtl) ? 1 : -1;
+                final int targetOffset = currentOffset + step;
+                if (targetOffset < 0 || targetOffset >= mCarouselCandidateIndices.size()) {
+                    return true;
+                }
+                final int slots = mLayoutHelper.getSuggestionsCountInStrip();
+                int newStart = mCarouselStartOffset;
+                if (targetOffset < newStart) {
+                    newStart = targetOffset;
+                } else if (targetOffset >= newStart + slots) {
+                    newStart = targetOffset - slots + 1;
+                }
+                if (newStart != mCarouselStartOffset) {
+                    mCarouselStartOffset = newStart;
+                    renderCarouselPage();
+                }
+                focusDpadSuggestion(targetOffset - mCarouselStartOffset);
+            } else {
+                final int next = SuggestionDpadNavigator.findNextPosition(
+                        mDpadFocusedPosition, physicalRight, rtl, getAvailableDpadSuggestions());
+                if (next != mDpadFocusedPosition) focusDpadSuggestion(next);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Activates the highlighted word using the regular AOSP suggestion-selection path. */
+    public void activateDpadFocusedSuggestion() {
+        if (!isDpadFocusActive() || mListener == null) return;
+        final Object tag = mWordViews.get(mDpadFocusedPosition).getTag();
+        if (!(tag instanceof Integer)) {
+            clearDpadFocus();
+            return;
+        }
+        final int index = (Integer)tag;
+        if (index < 0 || index >= mSuggestedWords.size()) {
+            clearDpadFocus();
+            return;
+        }
+        final SuggestedWordInfo wordInfo = mSuggestedWords.getInfo(index);
+        clearDpadFocus(false /* restoreKeyboardFocus */);
+        mListener.pickSuggestionManually(wordInfo);
+        dismissMoreSuggestionsPanel();
+    }
+
+    public void clearDpadFocus() {
+        clearDpadFocus(true /* restoreKeyboardFocus */);
+    }
+
+    private void clearDpadFocus(final boolean restoreKeyboardFocus) {
+        final boolean wasFocused = mDpadFocusActive;
+        if (mDpadFocusedPosition >= 0 && mDpadFocusedPosition < mWordViews.size()) {
+            final TextView previous = mWordViews.get(mDpadFocusedPosition);
+            previous.setPressed(false);
+            previous.setSelected(false);
+            previous.refreshDrawableState();
+        }
+        mDpadFocusedPosition = -1;
+        mDpadFocusActive = false;
+        if (wasFocused && restoreKeyboardFocus && mMainKeyboardView != null) {
+            if (mSavedKeyboardDpadKeyCode != Constants.CODE_UNSPECIFIED) {
+                mMainKeyboardView.restoreDpadFocus(mSavedKeyboardDpadKeyCode);
+            } else {
+                mMainKeyboardView.initializeDpadFocus();
+            }
+        }
+        mSavedKeyboardDpadKeyCode = Constants.CODE_UNSPECIFIED;
     }
 
     public void setMoreSuggestionsHeight(final int remainingHeight) {
@@ -228,6 +492,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
         if (isShowingMoreSuggestionPanel()) {
             dismissMoreSuggestionsPanel();
         }
+        clearDpadFocus();
         mLayoutHelper.layoutImportantNotice(mImportantNoticeStrip, importantNoticeTitle);
         mStripVisibilityGroup.showImportantNoticeStrip();
         mImportantNoticeStrip.setOnClickListener(this);
@@ -235,7 +500,18 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     }
 
     public void clear() {
-        mSuggestionsStrip.removeAllViews();
+        clearDpadFocus();
+        mSuggestedWords = SuggestedWords.getEmptyInstance();
+        clearContents();
+    }
+
+    private void clearContents() {
+        mSuggestionsWordsStrip.removeAllViews();
+        mCarouselCandidateIndices.clear();
+        mCarouselStartOffset = 0;
+        mIsWordCarousel = false;
+        mCarouselLeftArrow.setVisibility(INVISIBLE);
+        mCarouselRightArrow.setVisibility(INVISIBLE);
         removeAllDebugInfoViews();
         mStripVisibilityGroup.showSuggestionsStrip();
         dismissMoreSuggestionsPanel();
@@ -456,6 +732,14 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
                     false /* isKeyRepeat */);
             return;
         }
+        if (view == mCarouselLeftArrow) {
+            moveCarouselBy(-1);
+            return;
+        }
+        if (view == mCarouselRightArrow) {
+            moveCarouselBy(1);
+            return;
+        }
 
         final Object tag = view.getTag();
         // {@link Integer} tag is set at
@@ -474,15 +758,28 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        clearDpadFocus();
         dismissMoreSuggestionsPanel();
     }
 
     @Override
-    protected void onSizeChanged(final int w, final int h, final int oldw, final int oldh) {
-        // Called by the framework when the size is known. Show the important notice if applicable.
-        // This may be overriden by showing suggestions later, if applicable.
-        if (oldw <= 0 && w > 0) {
-            maybeShowImportantNoticeTitle();
+    protected void onLayout(final boolean changed, final int left, final int top,
+            final int right, final int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        // Candidates can arrive before the child strip has been measured. Rebuild only
+        // when the real width changes, and never mutate children during layout itself.
+        if (!mRelayoutSuggestionsPosted && getVisibility() == VISIBLE
+                && !mSuggestedWords.isEmpty() && mSuggestionsWordsStrip.getWidth() > 0
+                && mSuggestionsWordsStrip.getWidth() != mLastSuggestionLayoutWidth) {
+            mRelayoutSuggestionsPosted = true;
+            post(() -> {
+                mRelayoutSuggestionsPosted = false;
+                if (getVisibility() == VISIBLE && !mSuggestedWords.isEmpty()
+                        && mSuggestionsWordsStrip.getWidth() > 0
+                        && mSuggestionsWordsStrip.getWidth() != mLastSuggestionLayoutWidth) {
+                    setSuggestions(mSuggestedWords, mLastSuggestionsRtl);
+                }
+            });
         }
     }
 }

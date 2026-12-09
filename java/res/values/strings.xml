@@ -45,7 +45,9 @@
     <!-- Settings screen title for gesture typing preferences [CHAR_LIMIT=33] -->
     <string name="settings_screen_gesture">Gesture Typing</string>
     <!-- Settings screen title for text correction options [CHAR_LIMIT=33] -->
-    <string name="settings_screen_correction">Text correction</string>
+    <string name="settings_screen_correction">Typing assistance</string>
+    <string name="input_assistance_title">Typing assistance</string>
+    <string name="input_assistance_summary">Show word suggestions and use dictionaries to make text entry easier</string>
     <!-- Settings screen title for advanced settings [CHAR LIMIT=33] -->
     <string name="settings_screen_advanced">Advanced</string>
     <!-- Settings screen title for keyboard theme settings [CHAR LIMIT=33] -->
@@ -114,7 +116,15 @@
     <string name="use_contacts_dict_summary">Use names from Contacts for suggestions and corrections</string>
 
     <!-- Option name for enabling the use by the keyboards of sent/received messages, e-mail and typing history to improve suggestion accuracy [CHAR LIMIT=25] -->
-    <string name="use_personalized_dicts">Personalized suggestions</string>
+    <string name="use_personalized_dicts">Personalization</string>
+    <string name="reset_user_dictionary_title">Reset user dictionary</string>
+    <string name="reset_user_dictionary_summary">Delete words learned by the keyboard for personalized suggestions. Built-in dictionaries are not affected.</string>
+    <string name="reset_user_dictionary_confirmation_title">Reset user dictionary?</string>
+    <string name="reset_user_dictionary_confirmation_message">All words learned by the keyboard for personalized suggestions will be deleted. Built-in language dictionaries will remain unchanged.</string>
+    <string name="reset_user_dictionary_confirm">Reset</string>
+    <string name="reset_user_dictionary_done">User dictionary has been reset.</string>
+    <string name="suggestion_carousel_previous">Previous suggestions</string>
+    <string name="suggestion_carousel_next">Next suggestions</string>
 
     <!-- Option to enable sending usage statistics -->
     <string name="enable_metrics_logging">"Improve <xliff:g id="APPLICATION_NAME" example="Android Keyboard">%s</xliff:g>"</string>
@@ -138,14 +148,14 @@
     <string name="main_dictionary">Main dictionary</string>
 
     <!-- Option to enable showing suggestions -->
-    <string name="prefs_show_suggestions">Show correction suggestions</string>
+    <string name="prefs_show_suggestions">Word suggestions and completion</string>
     <!-- Description for show suggestions -->
-    <string name="prefs_show_suggestions_summary">Display suggested words while typing</string>
+    <string name="prefs_show_suggestions_summary">Suggest words and completions while typing</string>
 
     <!-- Option to block potentially offensive words to be shown [CHAR_LIMIT=30] -->
-    <string name="prefs_block_potentially_offensive_title">Block offensive words</string>
+    <string name="prefs_block_potentially_offensive_title">Filter unwanted words</string>
     <!-- Summary for option to block potentially offensive words to be shown [CHAR_LIMIT=80 (two lines) or 40 (fits on one line, preferable)] -->
-    <string name="prefs_block_potentially_offensive_summary">Do not suggest potentially offensive words</string>
+    <string name="prefs_block_potentially_offensive_summary">Do not show potentially offensive words in suggestions</string>
 
     <!-- Option to decide the auto correction threshold score -->
     <!-- Option to enable auto correction [CHAR LIMIT=20]-->

@@ -30,7 +30,9 @@
     <string name="settings_screen_accounts" msgid="6532292577269658674">"Аккаунты"</string>
     <string name="settings_screen_appearance" msgid="5433429477750100471">"Вид и раскладки"</string>
     <string name="settings_screen_gesture" msgid="6549199069124022556">"Непрерывный ввод"</string>
-    <string name="settings_screen_correction" msgid="5457740749558200546">"Исправление текста"</string>
+    <string name="settings_screen_correction">Помощь при вводе</string>
+    <string name="input_assistance_title">Помощь при вводе</string>
+    <string name="input_assistance_summary">Показывать подсказки слов и использовать словари для упрощения ввода текста</string>
     <string name="settings_screen_advanced" msgid="2905347720063899478">"Дополнительные настройки"</string>
     <string name="settings_screen_theme" msgid="6744206826660778092">"Тема"</string>
     <string name="enable_split_keyboard" msgid="7299522384075400050">"Включить разделенную клавиатуру"</string>
@@ -57,7 +59,15 @@
     <string name="settings_system_default" msgid="677003402757146199">"По умолчанию"</string>
     <string name="use_contacts_dict" msgid="1625971825786907643">"Подсказывать имена"</string>
     <string name="use_contacts_dict_summary" msgid="3820744038619192013">"Подсказывать исправления на основе имен из списка контактов"</string>
-    <string name="use_personalized_dicts" msgid="7400413665774169711">"Пользовательские словари"</string>
+    <string name="use_personalized_dicts">Персонализация подсказок</string>
+    <string name="reset_user_dictionary_title">Сбросить пользовательский словарь</string>
+    <string name="reset_user_dictionary_summary">Удалить слова, которые клавиатура запомнила для персонализации подсказок. Встроенные словари не затрагиваются.</string>
+    <string name="reset_user_dictionary_confirmation_title">Сбросить пользовательский словарь?</string>
+    <string name="reset_user_dictionary_confirmation_message">Все слова, запомненные клавиатурой для персонализации подсказок, будут удалены. Встроенные языковые словари останутся без изменений.</string>
+    <string name="reset_user_dictionary_confirm">Сбросить</string>
+    <string name="reset_user_dictionary_done">Пользовательский словарь сброшен.</string>
+    <string name="suggestion_carousel_previous">Предыдущие подсказки</string>
+    <string name="suggestion_carousel_next">Следующие подсказки</string>
     <string name="enable_metrics_logging" msgid="5113593293708535701">"Помочь улучшить приложение <xliff:g id="APPLICATION_NAME">%s</xliff:g>"</string>
     <string name="use_double_space_period" msgid="7172135098923900609">"Точки автоматически"</string>
     <string name="use_double_space_period_summary" msgid="7812112507596640969">"Вводить точку с пробелом двойным нажатием пробела."</string>
@@ -66,18 +76,18 @@
     <string name="edit_personal_dictionary" msgid="7587143150525708396">"Личный словарь"</string>
     <string name="configure_dictionaries_title" msgid="7811017701961083395">"Дополнительные словари"</string>
     <string name="main_dictionary" msgid="3935990491324466154">"Основной словарь"</string>
-    <string name="prefs_show_suggestions" msgid="1283142612397683159">"Варианты исправлений"</string>
-    <string name="prefs_show_suggestions_summary" msgid="9066941288258400606">"Предлагать варианты слов во время ввода"</string>
-    <string name="prefs_block_potentially_offensive_title" msgid="4773164613955867072">"Блокировка нецензурных слов"</string>
-    <string name="prefs_block_potentially_offensive_summary" msgid="4742951880365181110">"Не предлагать слова, которые могут быть сочтены оскорбительными"</string>
+    <string name="prefs_show_suggestions">Автодополнение слов</string>
+    <string name="prefs_show_suggestions_summary">Предлагать варианты завершения набираемого слова</string>
+    <string name="prefs_block_potentially_offensive_title">Фильтрация нежелательных слов</string>
+    <string name="prefs_block_potentially_offensive_summary">Не показывать потенциально оскорбительные слова в подсказках</string>
     <string name="auto_correction" msgid="4585482324756913868">"Автоисправление"</string>
     <string name="auto_correction_summary" msgid="2460455056470633907">"Автоматическое исправление опечаток при вводе знака препинания или пробела"</string>
     <string name="auto_correction_threshold_mode_off" msgid="3439365513347374953">"Отключено"</string>
     <string name="auto_correction_threshold_mode_modest" msgid="2760377181788020652">"Умеренное"</string>
     <string name="auto_correction_threshold_mode_aggressive" msgid="1318808016356749967">"Активно"</string>
     <string name="auto_correction_threshold_mode_very_aggressive" msgid="1002799845510475500">"Очень активно"</string>
-    <string name="bigram_prediction" msgid="3973898748907276589">"Подсказывать слова"</string>
-    <string name="bigram_prediction_summary" msgid="9119170359306430265">"Предлагать подсказки на основе предыдущего слова"</string>
+    <string name="bigram_prediction">Подсказки следующего слова</string>
+    <string name="bigram_prediction_summary">Предлагать следующее слово с учётом предыдущего текста</string>
     <string name="gesture_input" msgid="3172130834412003008">"Включить функцию"</string>
     <string name="gesture_input_summary" msgid="2654809358251269108">"Вводите слова, не отрывая пальца от клавиатуры"</string>
     <string name="gesture_preview_trail" msgid="1614914802819472106">"Рисовать линию"</string>

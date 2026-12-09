@@ -1,25 +1,44 @@
 # QRboard TV
 
-Android TV keyboard with QR-assisted phone input, DPAD navigation, Russian and English layouts, cursor movement and text editing, and configurable transparency. Based on Android Open Source Project LatinIME and subsequent upstream modifications; copyright notices are retained in the source files and NOTICE. See LICENSE (Apache-2.0).
+Клавиатура для Android TV и телевизионных приставок на базе AOSP LatinIME. Поддерживает управление пультом, русскую и английскую раскладки, ввод со смартфона через QR-код, редактирование текста и настройку внешнего вида. Уведомления об авторских правах сохранены в исходниках и файле NOTICE. Лицензия — Apache-2.0.
 
-## Build
+## QRboard TV 1.5.3 (46) — помощь при вводе
 
-JDK 17, Android SDK 34, Android NDK r25c, Gradle Wrapper included. Set SDK and NDK paths in local.properties (not tracked). Run `gradlew.bat assembleRelease` on Windows or `bash gradlew assembleRelease` on Linux. The release is unsigned; sign with your own private key using Android SDK apksigner. Never commit the keystore or its password.
+- Главный переключатель «Помощь при вводе» включён по умолчанию. Все подпункты также включены по умолчанию; индивидуальные настройки сохраняются при отключении главного переключателя.
+- Используются встроенные русские и английские словари и движок AOSP LatinIME: подсказки слов, варианты следующего слова, автоисправление и персонализация. Добавлен сброс обучаемого пользовательского словаря без удаления встроенных словарей.
+- Карусель подсказок показывает три варианта одновременно; стрелки по краям указывают на дополнительные слова. LEFT/RIGHT перемещают выбор по всему списку, OK вводит слово, DOWN возвращает фокус на клавиатуру.
+- После выбора слова добавляется пробел (если это разрешено типом поля), а фокус возвращается в центр основной клавиатуры.
+- Микрофон и голосовой ввод в версии 1.5.3 не изменяются.
+- Сохранены QR-ввод и переподключение, русская и английская раскладки, перемещение курсора, выделение, копирование/вырезание/вставка, очистка поля удержанием 300 мс, прозрачность, цифровой ряд и дополнительные символы.
 
-## Version 1.4 (42)
+## Скачать
 
-BACK closes the keyboard even with a paired phone: QR reconnection observes the visible editor and no longer opens the IME. The phone reconnects automatically when the TV opens the keyboard again. The clear-all icon uses a larger, thicker circle and cross; its 300 ms hold is unchanged. Initial D-pad focus is placed near the center of the active keyboard, with focus retained on existing keys across rebuilds where possible.
+После публикации релиза установочный файл будет доступен по постоянной ссылке:
 
-## Version 1.3 (41) — internal tested build
+`https://github.com/NikelmanPR/QRboardTV/releases/latest/download/QRboardTV.apk`
 
-Explicit caret movement ends stale composing state before typing, selection tracks a fixed anchor and independent active endpoint in both directions, and DPAD focus remains on the originating cursor arrow after editing actions or keyboard rebuilds.
+Имя production APK во всех последующих версиях — `QRboardTV.apk`; номер версии указывается в сведениях приложения и в GitHub Release.
 
-## Version 1.2 (40)
+## Сборка
 
-Standard QWERTY and East Slavic layout: `?123 | Language | . | , | Space | Left | Right | Enter`. Long OK enters the hinted alternate symbol. Existing arrow editing menus and QR reconnection retained. Independent keyboard and QR transparency controls. Square QR panel with rounded Scan Me / Connected status controls. The browser shows a red `Отключено` state when disconnected. Clear-all requires a 300 ms hold.
+Требуются JDK 17, Android SDK 34, Android NDK r25c и Gradle Wrapper (включён). На Windows можно использовать `Build_QRboardTV_1.5.3.ps1` из дистрибутива проекта: он автоматически определяет пути по `QRboard_TV_paths.json`, собирает APK, подписывает его существующим приватным ключом, проверяет сертификат и устанавливает совместимую тестовую или production-сборку на уже подключённый Android TV. Конечный подписанный APK называется `QRboardTV.apk`.
 
-## Local testing
+Сборка Gradle без сценария: `gradlew.bat assembleRelease`. Production APK должен быть подписан прежним приватным ключом через Android SDK `apksigner`. Никогда не добавляйте keystore или пароль в репозиторий.
 
-An APK signed with the original development key may update a previous test installation. The public release must use a separate private signing key. Android does not allow an update across unrelated signatures; a clean install is necessary in that case. Do not remove the old keyboard without enabling a fallback keyboard first.
+## Предыдущие версии
 
-LAN QR input uses HTTP; use a trusted network. Do not expose the port to the Internet. Password fields must not be shared. Verify this behavior on your device before release.
+### 1.4 (42)
+
+BACK закрывает клавиатуру даже при подключённом телефоне; QR-страница пассивно переподключается при следующем открытии клавиатуры. Увеличен значок очистки, начальный фокус расположен около центра активной клавиатуры.
+
+### 1.3 (41)
+
+Исправлены ввод в позиции курсора, выделение в обе стороны и сохранение фокуса после операций редактирования.
+
+### 1.2 (40)
+
+Стабильная QR-панель, состояние `Отключено`, отдельная прозрачность клавиатуры и QR-панели, удержание очистки 300 мс.
+
+## Локальный QR-ввод
+
+QR-ввод работает по HTTP в локальной сети. Не открывайте порт приложения в Интернет и используйте QR-соединение только в доверенной сети. Поля паролей не должны передаваться на смартфон. Проверяйте поведение на конкретном устройстве.

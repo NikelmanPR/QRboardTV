@@ -25,12 +25,54 @@
     <LinearLayout
         android:id="@+id/suggestions_strip"
         android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginLeft="@dimen/config_suggestions_strip_horizontal_margin"
         android:layout_marginRight="@dimen/config_suggestions_strip_horizontal_margin"
         android:hapticFeedbackEnabled="false"
-        android:soundEffectsEnabled="false" />
+        android:soundEffectsEnabled="false">
+        <TextView
+            android:id="@+id/suggestion_carousel_left"
+            style="?attr/suggestionWordStyle"
+            android:layout_width="28dp"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:paddingLeft="0dp"
+            android:paddingRight="0dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="‹"
+            android:textSize="24sp"
+            android:visibility="invisible"
+            android:clickable="true"
+            android:focusable="false"
+            android:contentDescription="@string/suggestion_carousel_previous" />
+        <LinearLayout
+            android:id="@+id/suggestions_words_strip"
+            android:orientation="horizontal"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:hapticFeedbackEnabled="false"
+            android:soundEffectsEnabled="false" />
+        <TextView
+            android:id="@+id/suggestion_carousel_right"
+            style="?attr/suggestionWordStyle"
+            android:layout_width="28dp"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:paddingLeft="0dp"
+            android:paddingRight="0dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="›"
+            android:textSize="24sp"
+            android:visibility="invisible"
+            android:clickable="true"
+            android:focusable="false"
+            android:contentDescription="@string/suggestion_carousel_next" />
+    </LinearLayout>
     <!-- Provide audio and haptic feedback by ourselves based on the keyboard settings.
          We just need to ignore the system's audio and haptic feedback settings. -->
     <!-- Provide audio and haptic feedback by ourselves based on the keyboard settings.

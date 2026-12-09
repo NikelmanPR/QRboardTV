@@ -826,6 +826,24 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         if (keyboard != null && mDpadSelectedKey == null) selectInitialDpadKey(keyboard);
     }
 
+    /** Move the remote highlight to the geometric center of the active keyboard. */
+    public void resetDpadFocusToCenter() {
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard != null) selectInitialDpadKey(keyboard);
+    }
+
+    /** Returns true when the selected key is in the first visual row of the keyboard. */
+    public boolean isDpadSelectedTopRow() {
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard == null || mDpadSelectedKey == null) return false;
+        int top = Integer.MAX_VALUE;
+        for (final Key key : keyboard.getSortedKeys()) {
+            if (key.isSpacer() || !key.isEnabled()) continue;
+            top = Math.min(top, key.getY());
+        }
+        return top != Integer.MAX_VALUE && mDpadSelectedKey.getY() <= top + 1;
+    }
+
     private void selectInitialDpadKey(final Keyboard keyboard) {
         final float centerX = keyboard.mOccupiedWidth / 2.0f;
         final float centerY = (keyboard.mOccupiedHeight + keyboard.mTopPadding) / 2.0f;

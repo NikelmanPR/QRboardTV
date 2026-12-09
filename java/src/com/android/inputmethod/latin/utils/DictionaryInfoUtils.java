@@ -54,7 +54,10 @@ import javax.annotation.Nullable;
  */
 public class DictionaryInfoUtils {
     private static final String TAG = DictionaryInfoUtils.class.getSimpleName();
-    public static final String RESOURCE_PACKAGE_NAME = R.class.getPackage().getName();
+    /** Java namespace and installed resource package can differ in QRboard TV. */
+    public static String getResourcePackageName(final Resources res) {
+        return res.getResourcePackageName(R.raw.main_en);
+    }
     private static final String DEFAULT_MAIN_DICT = "main";
     private static final String MAIN_DICT_PREFIX = "main_";
     private static final String DECODER_DICT_SUFFIX = DecoderSpecificConstants.DECODER_DICT_SUFFIX;
@@ -351,24 +354,29 @@ public class DictionaryInfoUtils {
      */
     public static int getMainDictionaryResourceIdIfAvailableForLocale(final Resources res,
             final Locale locale) {
+        if (locale == null) return 0;
+        final String resourcePackage = getResourcePackageName(res);
         int resId;
         // Try to find main_language_country dictionary.
         if (!locale.getCountry().isEmpty()) {
             final String dictLanguageCountry = MAIN_DICT_PREFIX
                     + locale.toString().toLowerCase(Locale.ROOT) + DECODER_DICT_SUFFIX;
             if ((resId = res.getIdentifier(
-                    dictLanguageCountry, "raw", RESOURCE_PACKAGE_NAME)) != 0) {
+                    dictLanguageCountry, "raw", resourcePackage)) != 0) {
                 return resId;
             }
         }
 
         // Try to find main_language dictionary.
         final String dictLanguage = MAIN_DICT_PREFIX + locale.getLanguage() + DECODER_DICT_SUFFIX;
-        if ((resId = res.getIdentifier(dictLanguage, "raw", RESOURCE_PACKAGE_NAME)) != 0) {
+        if ((resId = res.getIdentifier(dictLanguage, "raw", resourcePackage)) != 0) {
             return resId;
         }
 
-        // Not found, return 0
+        // QRboard always bundles these two dictionaries. Static IDs also work if
+        // the build tool optimizes resource names or the locale has a script suffix.
+        if ("ru".equals(locale.getLanguage())) return R.raw.main_ru;
+        if ("en".equals(locale.getLanguage())) return R.raw.main_en;
         return 0;
     }
 
@@ -384,7 +392,7 @@ public class DictionaryInfoUtils {
             return resourceId;
         }
         return res.getIdentifier(DEFAULT_MAIN_DICT + DecoderSpecificConstants.DECODER_DICT_SUFFIX,
-                "raw", RESOURCE_PACKAGE_NAME);
+                "raw", getResourcePackageName(res));
     }
 
     /**

@@ -185,6 +185,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private static final long TV_DPAD_LONG_PRESS_TIMEOUT_MS = 550L;
     private boolean mTvDpadCenterDown;
     private boolean mTvDpadLongPressTriggered;
+    private boolean mTvDpadSuggestionActivation;
     private boolean mTvDpadBackKeyConsumed;
 
     // QRboard TV text-editing state. Selection is extended with Shift+Left/Right semantics.
@@ -775,7 +776,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     private void refreshPersonalizationDictionarySession(
             final SettingsValues currentSettingsValues) {
-        if (!currentSettingsValues.mUsePersonalizedDicts) {
+        if (!currentSettingsValues.mPersonalizationRequested) {
             // Remove user history dictionaries.
             PersonalizationHelper.removeAllUserHistoryDictionaries(this);
             mDictionaryFacilitator.clearUserHistoryDictionary(this);
@@ -791,7 +792,17 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
         if (mHandler.hasPendingWaitForDictionaryLoad()) {
             mHandler.cancelWaitForDictionaryLoad();
-            mHandler.postResumeSuggestions(false /* shouldDelay */);
+        }
+        if (isMainDictionaryAvailable) {
+            mHandler.post(() -> {
+                if (!isInputViewShown() || mQrboardManualEditing
+                        || !mSettings.getCurrent().needsToLookupSuggestions()) return;
+                if (mInputLogic.getComposingLength() > 0) {
+                    mHandler.postUpdateSuggestionStrip(SuggestedWords.INPUT_STYLE_TYPING);
+                } else {
+                    mHandler.postResumeSuggestions(false /* shouldDelay */);
+                }
+            });
         }
     }
 
@@ -1129,6 +1140,12 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         // In the practice, if it is, we should have gotten onConfigurationChanged so it should
         // be fine, but this is horribly confusing and must be fixed AS SOON AS POSSIBLE.
 
+        if (isDifferentTextField ||
+                !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
+            loadSettings();
+            currentSettingsValues = mSettings.getCurrent();
+        }
+
         // In some cases the input connection has not been reset yet and we can't access it. In
         // this case we will need to call loadKeyboard() later, when it's accessible, so that we
         // can go into the correct mode, so we need to do some housekeeping here.
@@ -1169,10 +1186,6 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             needToCallLoadKeyboardLater = false;
         }
 
-        if (isDifferentTextField ||
-                !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
-            loadSettings();
-        }
         if (isDifferentTextField) {
             mainKeyboardView.closing();
             currentSettingsValues = mSettings.getCurrent();
@@ -1220,10 +1233,22 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 currentSettingsValues.mGestureFloatingPreviewTextEnabled);
 
         if (mSuggestionStripView != null) {
-            final boolean showTopStrip = currentSettingsValues.mShowsVoiceInputKey
-                    || currentSettingsValues.mAutoCorrectionEnabledPerUserSettings;
-            mSuggestionStripView.setVisibility(showTopStrip ? View.VISIBLE : View.GONE);
+            mSuggestionStripView.updateVisibility(shouldShowQrboardTopStrip(currentSettingsValues),
+                    isFullscreenMode());
         }
+        final int dictionaryId = com.android.inputmethod.latin.utils.DictionaryInfoUtils
+                .getMainDictionaryResourceIdIfAvailableForLocale(getResources(),
+                        mRichImm.getCurrentSubtypeLocale());
+        Log.i("QRboardSuggest", "editor type=0x" + Integer.toHexString(editorInfo.inputType)
+                + " action=" + (editorInfo.imeOptions & EditorInfo.IME_MASK_ACTION)
+                + " assistance=" + currentSettingsValues.mInputAssistanceEnabled
+                + " lookup=" + currentSettingsValues.needsToLookupSuggestions()
+                + " candidates=" + currentSettingsValues.isSuggestionsEnabledPerUserSettings()
+                + " noLearning=" + currentSettingsValues.mInputAttributes.mNoLearning
+                + " searchOverride=" + currentSettingsValues.mInputAttributes.mQrboardSearchSuggestionsOverride
+                + " locale=" + mRichImm.getCurrentSubtypeLocale()
+                + " dictionaryResource=" + (dictionaryId != 0)
+                + " dictionaryReady=" + mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
         updateQrboardPanel(editorInfo);
         applyQrboardTransparency();
         mainKeyboardView.initializeDpadFocus();
@@ -1246,6 +1271,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         cancelTvDpadLongPress();
         scheduleQrboardServerStop();
         super.onWindowHidden();
+        if (mSuggestionStripView != null) mSuggestionStripView.clearDpadFocus();
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.closing();
@@ -1647,6 +1673,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private void prepareQrboardManualEdit(final InputConnection input) {
         mQrboardManualEditing = true;
         mHandler.cancelQrboardRecorrection();
+        setNeutralSuggestionStrip();
         // Finish composition before moving the caret, not after. Otherwise a composing word
         // retained by LatinIME can move the caret back to the end on the next key press.
         input.finishComposingText();
@@ -2450,6 +2477,14 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         return null != mSuggestionStripView;
     }
 
+    private boolean shouldShowQrboardTopStrip(final SettingsValues values) {
+        if (values.mInputAttributes.mIsPasswordField) return false;
+        return values.mShowsVoiceInputKey || (values.mInputAssistanceEnabled
+                && ((values.mInputAttributes.mShouldShowSuggestions
+                        && values.isSuggestionsEnabledPerUserSettings())
+                        || values.isApplicationSpecifiedCompletionsOn()));
+    }
+
     private void setSuggestedWords(final SuggestedWords suggestedWords) {
         final SettingsValues currentSettingsValues = mSettings.getCurrent();
         mInputLogic.setSuggestedWords(suggestedWords);
@@ -2461,49 +2496,23 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             return;
         }
 
-        if (!currentSettingsValues.mShowsVoiceInputKey
-                && !currentSettingsValues.mAutoCorrectionEnabledPerUserSettings) {
-            mSuggestionStripView.setVisibility(View.GONE);
-            return;
-        }
-        final boolean shouldShowImportantNotice =
-                ImportantNoticeUtils.shouldShowImportantNotice(this, currentSettingsValues);
-        final boolean shouldShowSuggestionCandidates =
-                currentSettingsValues.mInputAttributes.mShouldShowSuggestions
-                && currentSettingsValues.isSuggestionsEnabledPerUserSettings();
-        final boolean shouldShowSuggestionsStripUnlessPassword = shouldShowImportantNotice
-                || currentSettingsValues.mShowsVoiceInputKey
-                || shouldShowSuggestionCandidates
-                || currentSettingsValues.isApplicationSpecifiedCompletionsOn();
-        final boolean shouldShowSuggestionsStrip = shouldShowSuggestionsStripUnlessPassword
-                && !currentSettingsValues.mInputAttributes.mIsPasswordField;
-        mSuggestionStripView.updateVisibility(shouldShowSuggestionsStrip, isFullscreenMode());
-        if (!shouldShowSuggestionsStrip) {
-            return;
-        }
-
-        final boolean isEmptyApplicationSpecifiedCompletions =
-                currentSettingsValues.isApplicationSpecifiedCompletionsOn()
-                && suggestedWords.isEmpty();
-        final boolean noSuggestionsFromDictionaries = suggestedWords.isEmpty()
-                || suggestedWords.isPunctuationSuggestions()
-                || isEmptyApplicationSpecifiedCompletions;
-        final boolean isBeginningOfSentencePrediction = (suggestedWords.mInputStyle
-                == SuggestedWords.INPUT_STYLE_BEGINNING_OF_SENTENCE_PREDICTION);
-        final boolean noSuggestionsToOverrideImportantNotice = noSuggestionsFromDictionaries
-                || isBeginningOfSentencePrediction;
-        if (shouldShowImportantNotice && noSuggestionsToOverrideImportantNotice) {
-            if (mSuggestionStripView.maybeShowImportantNoticeTitle()) {
-                return;
-            }
-        }
-
-        if (currentSettingsValues.isSuggestionsEnabledPerUserSettings()
-                || currentSettingsValues.isApplicationSpecifiedCompletionsOn()
-                // We should clear the contextual strip if there is no suggestion from dictionaries.
-                || noSuggestionsFromDictionaries) {
-            mSuggestionStripView.setSuggestions(suggestedWords,
-                    mRichImm.getCurrentSubtype().isRtlSubtype());
+        final boolean showTopStrip = shouldShowQrboardTopStrip(currentSettingsValues);
+        final boolean showWordCandidates = currentSettingsValues.mInputAssistanceEnabled
+                && !currentSettingsValues.mInputAttributes.mIsPasswordField
+                && ((currentSettingsValues.mInputAttributes.mShouldShowSuggestions
+                        && currentSettingsValues.isSuggestionsEnabledPerUserSettings())
+                        || currentSettingsValues.isApplicationSpecifiedCompletionsOn());
+        mSuggestionStripView.updateVisibility(showTopStrip, isFullscreenMode());
+        final SuggestedWords displayWords = showWordCandidates && !mQrboardManualEditing
+                ? suggestedWords : SuggestedWords.getEmptyInstance();
+        mSuggestionStripView.setSuggestions(displayWords,
+                mRichImm.getCurrentSubtype().isRtlSubtype());
+        // Diagnostics intentionally contain no entered text or dictionary candidates.
+        if (showWordCandidates) {
+            Log.i("QRboardSuggest", "update composing=" + mInputLogic.getComposingLength()
+                    + " resultCount=" + suggestedWords.size()
+                    + " displayCount=" + displayWords.size()
+                    + " dictionaryReady=" + mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
         }
     }
 
@@ -2541,6 +2550,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 mKeyboardSwitcher.getCurrentKeyboardScriptId(),
                 mHandler);
         updateStateAfterInputTransaction(completeInputTransaction);
+        if (mSuggestionStripView != null) mSuggestionStripView.clearDpadFocus();
+        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
+        if (mainKeyboardView != null) mainKeyboardView.resetDpadFocusToCenter();
     }
 
     // This will show either an empty suggestion strip (if prediction is enabled) or
@@ -2678,6 +2690,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mHandler.removeCallbacks(mTvDpadLongPressRunnable);
         mTvDpadCenterDown = false;
         mTvDpadLongPressTriggered = false;
+        mTvDpadSuggestionActivation = false;
     }
 
     // Hooks for hardware keyboard and Android TV remote.
@@ -2722,9 +2735,44 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             }
 
             final MainKeyboardView tvKeyboard = mKeyboardSwitcher.getMainKeyboardView();
+            if (keyCode == KeyEvent.KEYCODE_ENTER && mConsumedTvDpadKeys.get(keyCode) != null) {
+                return true;
+            }
+            if (mSuggestionStripView != null && mSuggestionStripView.isDpadFocusActive()) {
+                if (keyCode == KeyEvent.KEYCODE_ENTER) {
+                    mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
+                    if (keyEvent.getRepeatCount() == 0) {
+                        mSuggestionStripView.activateDpadFocusedSuggestion();
+                    }
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+                    if (!mTvDpadCenterDown) {
+                        mTvDpadCenterDown = true;
+                        mTvDpadSuggestionActivation = true;
+                        mQrboardCenterDownKey = Constants.CODE_UNSPECIFIED;
+                        mTvDpadLongPressTriggered = false;
+                        mHandler.removeCallbacks(mTvDpadLongPressRunnable);
+                    }
+                    mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
+                    return true;
+                }
+                if (mSuggestionStripView.handleDpadKey(keyCode)) {
+                    mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
+                    return true;
+                }
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP && tvKeyboard != null
+                    && !tvKeyboard.isShowingMoreKeysPanel()
+                    && tvKeyboard.isDpadSelectedTopRow() && mSuggestionStripView != null
+                    && mSuggestionStripView.enterDpadFocus()) {
+                mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
                 if (!mTvDpadCenterDown) {
                     mTvDpadCenterDown = true;
+                    mTvDpadSuggestionActivation = false;
                     mQrboardCenterDownKey = tvKeyboard == null ? Constants.CODE_UNSPECIFIED
                             : tvKeyboard.getDpadSelectedKeyCode();
                     mTvDpadLongPressTriggered = false;
@@ -2781,9 +2829,17 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 mHandler.removeCallbacks(mTvDpadLongPressRunnable);
                 final boolean longPressHandled = mTvDpadLongPressTriggered;
                 final boolean clearWasPressed = mQrboardCenterDownKey == Constants.CODE_CLEAR_ALL;
+                final boolean suggestionActivation = mTvDpadSuggestionActivation;
                 mTvDpadCenterDown = false;
                 mTvDpadLongPressTriggered = false;
+                mTvDpadSuggestionActivation = false;
                 mConsumedTvDpadKeys.remove(keyCode);
+                if (suggestionActivation) {
+                    if (!longPressHandled && isInputViewShown() && mSuggestionStripView != null) {
+                        mSuggestionStripView.activateDpadFocusedSuggestion();
+                    }
+                    return true;
+                }
                 if (!longPressHandled && !clearWasPressed && isInputViewShown()) {
                     final MainKeyboardView tvKeyboard = mKeyboardSwitcher.getMainKeyboardView();
                     if (tvKeyboard != null

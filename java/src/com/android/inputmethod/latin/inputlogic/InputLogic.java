@@ -333,11 +333,20 @@ public final class InputLogic {
 
         commitChosenWord(settingsValues, suggestion, LastComposedWord.COMMIT_TYPE_MANUAL_PICK,
                 LastComposedWord.NOT_A_SEPARATOR);
+        // TV workflow: make the separator visible immediately after a selected word so the
+        // user can continue typing without first pressing Space. Keep the editor's own
+        // auto-spacing policy (notably URL/search restrictions) and avoid a phantom second space.
+        if (!mWordComposer.isBatchMode() && !suggestion.isEmpty()) {
+            final int lastCodePoint = Character.codePointBefore(suggestion, suggestion.length());
+            if (!settingsValues.isWordSeparator(lastCodePoint)) {
+                insertAutomaticSpaceIfOptionsAndTextAllow(settingsValues);
+            }
+        }
         mConnection.endBatchEdit();
         // Don't allow cancellation of manual pick
         mLastComposedWord.deactivate();
-        // Space state must be updated before calling updateShiftState
-        mSpaceState = SpaceState.PHANTOM;
+        // The trailing space, when allowed, has already been committed to the editor.
+        mSpaceState = SpaceState.NONE;
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
 
         // If we're not showing the "Touch again to save", then update the suggestion strip.
@@ -1239,6 +1248,7 @@ public final class InputLogic {
     }
 
     void unlearnWord(final String word, final SettingsValues settingsValues, final int eventType) {
+        if (!settingsValues.isPersonalizationEnabled()) return;
         final NgramContext ngramContext = mConnection.getNgramContextFromNthPreviousWord(
             settingsValues.mSpacingAndPunctuations, 2);
         final long timeStampInSeconds = TimeUnit.MILLISECONDS.toSeconds(
@@ -1435,10 +1445,9 @@ public final class InputLogic {
 
     private void performAdditionToUserHistoryDictionary(final SettingsValues settingsValues,
             final String suggestion, @Nonnull final NgramContext ngramContext) {
-        // If correction is not enabled, we don't add words to the user history dictionary.
-        // That's to avoid unintended additions in some sensitive fields, or fields that
-        // expect to receive non-words.
-        if (!settingsValues.mAutoCorrectionEnabledPerUserSettings) return;
+        // The user controls learning separately from correction. Respect private and
+        // non-word editors, including searches for which the app disabled suggestions.
+        if (!settingsValues.isPersonalizationEnabled()) return;
         if (mConnection.hasSlowInputConnection()) {
             // Since we don't unlearn when the user backspaces on a slow InputConnection,
             // turn off learning to guard against adding typos that the user later deletes.

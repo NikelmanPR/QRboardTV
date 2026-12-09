@@ -151,7 +151,7 @@
         name="SuggestionWord.LXX_Light"
         parent="SuggestionWord"
     >
-        <item name="android:background">@drawable/btn_suggestion_lxx_light</item>
+        <item name="android:background">@drawable/btn_suggestion_qrboard</item>
         <item name="android:textColor">@color/highlight_color_lxx_light</item>
     </style>
 </resources>

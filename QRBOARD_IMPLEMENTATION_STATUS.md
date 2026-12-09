@@ -125,3 +125,25 @@
 - Initial DPAD highlight near the center; existing key focus retained on layout rebuilds.
 - Clear-all icon drawn with proportional bold strokes; 300 ms hold unchanged.
 - Public signing certificate unchanged. Hardware testing required before publication.
+
+
+## QRboard TV 1.5 — typing assistance and suggestion D-pad navigation
+
+- Added the master `Помощь при вводе` preference (default ON); existing AOSP sub-options remain persistent and default ON. The master preference gates suggestions, auto-correction, bigram prediction, contact-name dictionary use, and personalization without erasing individual sub-option choices.
+- Kept the microphone setting and its existing suggestion-strip affordance unchanged. When typing assistance is disabled but the microphone key is enabled, the strip remains available for the microphone only.
+- Reused the existing AOSP dictionary, suggestion generation, auto-correction, personalization, and next-word prediction engines; no network or AI service is introduced. Password/no-learning restrictions remain in force.
+- Android TV DPAD UP from the keyboard's top row enters the suggestion strip; LEFT/RIGHT selects among available suggestions, DOWN returns to the keyboard, and OK picks the highlighted suggestion.
+- After any manual suggestion pick, the keyboard DPAD highlight is reset to the geometric center of the active keyboard.
+- Added pure Java tests for LTR/RTL suggestion navigation and sparse suggestion slots.
+- Version: `versionCode 43`, `versionName 1.5`, package `com.qrboard`.
+- Source/resource validation is required; Windows Gradle build, signed APK verification, and Xiaomi TV runtime testing remain pending.
+
+
+## QRboard TV 1.5 validation
+
+- XML resources: 1,469 files parsed successfully.
+- Existing cursor/selection math: 43 standalone Java assertions passed.
+- New suggestion D-pad position logic: 11 standalone Java assertions passed for LTR/RTL, center selection, sparse suggestions, and boundaries.
+- Existing QR passive reconnect test: Node.js test passed.
+- Publication manifest: 14 changed source files, SHA-256 checked. No keystore, APK, local.properties, build output, or local logs are included.
+- Android Gradle build, production signing, and physical Xiaomi Redmi TV testing must be performed on the user's Windows environment before release.

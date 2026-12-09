@@ -72,8 +72,10 @@ public class SettingsValues {
     public final boolean mIncludesOtherImesInLanguageSwitchList;
     public final boolean mShowsLanguageSwitchKey;
     public final boolean mShowsEmojiKey;
+    public final boolean mInputAssistanceEnabled;
     public final boolean mUseContactsDict;
     public final boolean mUsePersonalizedDicts;
+    public final boolean mPersonalizationRequested;
     public final boolean mUseDoubleSpacePeriod;
     public final boolean mBlockPotentiallyOffensive;
     public final boolean mSpaceTrackpadEnabled;
@@ -151,16 +153,22 @@ public class SettingsValues {
         mShowsLanguageSwitchKey = Settings.ENABLE_SHOW_LANGUAGE_SWITCH_KEY_SETTINGS
                 ? Settings.readShowsLanguageSwitchKey(prefs) : true /* forcibly */;
         mShowsEmojiKey = prefs.getBoolean(Settings.PREF_SHOW_EMOJI_KEY, false);
-        mUseContactsDict = prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
-        mUsePersonalizedDicts = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
+        mInputAssistanceEnabled = prefs.getBoolean(
+                Settings.PREF_INPUT_ASSISTANCE_ENABLED, true);
+        mUseContactsDict = mInputAssistanceEnabled
+                && prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
+        mPersonalizationRequested = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
+        mUsePersonalizedDicts = mInputAssistanceEnabled && mPersonalizationRequested;
         mUseDoubleSpacePeriod = prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, true)
                 && inputAttributes.mIsGeneralTextInput;
         mBlockPotentiallyOffensive = Settings.readBlockPotentiallyOffensive(prefs, res);
-        mAutoCorrectEnabled = Settings.readAutoCorrectEnabled(prefs, res);
+        mAutoCorrectEnabled = mInputAssistanceEnabled
+                && Settings.readAutoCorrectEnabled(prefs, res);
         final String autoCorrectionThresholdRawValue = mAutoCorrectEnabled
                 ? res.getString(R.string.auto_correction_threshold_mode_index_modest)
                 : res.getString(R.string.auto_correction_threshold_mode_index_off);
-        mBigramPredictionEnabled = readBigramPredictionEnabled(prefs, res);
+        mBigramPredictionEnabled = mInputAssistanceEnabled
+                && readBigramPredictionEnabled(prefs, res);
         mDoubleSpacePeriodTimeout = res.getInteger(R.integer.config_double_space_period_timeout);
         mHasHardwareKeyboard = Settings.readHasHardwareKeyboard(res.getConfiguration());
         mEnableMetricsLogging = prefs.getBoolean(Settings.PREF_ENABLE_METRICS_LOGGING, true);
@@ -189,9 +197,10 @@ public class SettingsValues {
         mGestureFloatingPreviewTextEnabled = !mInputAttributes.mDisableGestureFloatingPreviewText
                 && prefs.getBoolean(Settings.PREF_GESTURE_FLOATING_PREVIEW_TEXT, true);
         mAutoCorrectionEnabledPerUserSettings = mAutoCorrectEnabled
-                && !mInputAttributes.mInputTypeNoAutoCorrect;
-        mSuggestionsEnabledPerUserSettings = !mInputAttributes.mNoLearning &&
-                readSuggestionsEnabled(prefs);
+                && mInputAttributes.mShouldShowSuggestions && !mInputAttributes.mInputTypeNoAutoCorrect;
+        // NO_PERSONALIZED_LEARNING prohibits learning, not ordinary dictionary lookup.
+        mSuggestionsEnabledPerUserSettings = mInputAssistanceEnabled
+                && readSuggestionsEnabled(prefs);
         mIsInternal = Settings.isInternal(prefs);
         mHasCustomKeyPreviewAnimationParams = prefs.getBoolean(
                 DebugSettings.PREF_HAS_CUSTOM_KEY_PREVIEW_ANIMATION_PARAMS, false);
@@ -249,7 +258,10 @@ public class SettingsValues {
     }
 
     public boolean isPersonalizationEnabled() {
-        return mUsePersonalizedDicts;
+        return mUsePersonalizedDicts && !mInputAttributes.mNoLearning
+                && !mInputAttributes.mIsPasswordField && mInputAttributes.mIsGeneralTextInput
+                && mInputAttributes.mShouldShowSuggestions
+                && !mInputAttributes.mQrboardSearchSuggestionsOverride;
     }
 
     public boolean isWordSeparator(final int code) {
@@ -397,6 +409,8 @@ public class SettingsValues {
         sb.append("" + mIncludesOtherImesInLanguageSwitchList);
         sb.append("\n   mShowsLanguageSwitchKey = ");
         sb.append("" + mShowsLanguageSwitchKey);
+        sb.append("\n   mInputAssistanceEnabled = ");
+        sb.append("" + mInputAssistanceEnabled);
         sb.append("\n   mUseContactsDict = ");
         sb.append("" + mUseContactsDict);
         sb.append("\n   mUsePersonalizedDicts = ");

@@ -40,6 +40,7 @@ public final class InputAttributes {
     final public boolean mInputTypeNoAutoCorrect;
     final public boolean mIsPasswordField;
     final public boolean mShouldShowSuggestions;
+    final public boolean mQrboardSearchSuggestionsOverride;
     final public boolean mApplicationSpecifiedCompletionOn;
     final public boolean mShouldInsertSpacesAutomatically;
     final public boolean mShouldShowVoiceInputKey;
@@ -81,6 +82,7 @@ public final class InputAttributes {
                         + " imeOptions=0x%08x", inputType, editorInfo.imeOptions));
             }
             mShouldShowSuggestions = false;
+            mQrboardSearchSuggestionsOverride = false;
             mInputTypeNoAutoCorrect = false;
             mApplicationSpecifiedCompletionOn = false;
             mShouldInsertSpacesAutomatically = false;
@@ -103,12 +105,23 @@ public final class InputAttributes {
 
         // TODO: Have a helper method in InputTypeUtils
         // Make sure that passwords are not displayed in {@link SuggestionStripView}.
+        final boolean explicitSearch = editorInfo != null
+                && (editorInfo.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH;
+        final boolean ordinarySearchText = variation == InputType.TYPE_TEXT_VARIATION_NORMAL
+                || variation == InputType.TYPE_TEXT_VARIATION_FILTER
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        // Search editors commonly request NO_SUGGESTIONS to suppress automatic correction.
+        // QRboard allows the user to explicitly choose local candidates in such search fields.
+        // Password, URI, email, numeric and app-defined completion fields remain excluded.
+        mQrboardSearchSuggestionsOverride = explicitSearch && ordinarySearchText
+                && !mIsPasswordField && !flagAutoComplete
+                && (flagNoSuggestions || variation == InputType.TYPE_TEXT_VARIATION_FILTER);
         final boolean shouldSuppressSuggestions = mIsPasswordField
                 || InputTypeUtils.isEmailVariation(variation)
                 || InputType.TYPE_TEXT_VARIATION_URI == variation
-                || InputType.TYPE_TEXT_VARIATION_FILTER == variation
-                || flagNoSuggestions
-                || flagAutoComplete;
+                || flagAutoComplete
+                || (!mQrboardSearchSuggestionsOverride
+                        && (InputType.TYPE_TEXT_VARIATION_FILTER == variation || flagNoSuggestions));
         mShouldShowSuggestions = !shouldSuppressSuggestions;
 
         mShouldInsertSpacesAutomatically = InputTypeUtils.isAutoSpaceFriendlyType(inputType);
@@ -129,6 +142,7 @@ public final class InputAttributes {
         mInputTypeNoAutoCorrect =
                 (variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT && !flagAutoCorrect)
                 || flagNoSuggestions
+                || mQrboardSearchSuggestionsOverride
                 || (!flagAutoCorrect && !flagMultiLine);
 
         mApplicationSpecifiedCompletionOn = flagAutoComplete && isFullscreenMode;
@@ -150,7 +164,11 @@ public final class InputAttributes {
     }
 
     public boolean isSameInputType(final EditorInfo editorInfo) {
-        return editorInfo.inputType == mInputType;
+        return editorInfo != null && mEditorInfo != null
+                && editorInfo.inputType == mInputType
+                && editorInfo.imeOptions == mEditorInfo.imeOptions
+                && java.util.Objects.equals(editorInfo.packageName, mEditorInfo.packageName)
+                && java.util.Objects.equals(editorInfo.privateImeOptions, mEditorInfo.privateImeOptions);
     }
 
     private boolean hasNoMicrophoneKeyOption() {

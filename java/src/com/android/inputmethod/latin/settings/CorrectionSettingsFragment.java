@@ -18,6 +18,7 @@ package com.android.inputmethod.latin.settings;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -27,10 +28,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.preference.Preference;
 import android.preference.SwitchPreference;
+import android.widget.Toast;
 import android.text.TextUtils;
 
 import com.android.inputmethod.dictionarypack.DictionarySettingsActivity;
 import com.android.inputmethod.latin.R;
+import com.android.inputmethod.latin.personalization.PersonalizationHelper;
 import com.android.inputmethod.latin.permissions.PermissionsManager;
 import com.android.inputmethod.latin.permissions.PermissionsUtil;
 import com.android.inputmethod.latin.userdictionary.UserDictionaryList;
@@ -86,6 +89,26 @@ public final class CorrectionSettingsFragment extends SubScreenFragment
                         editPersonalDictionaryIntent, PackageManager.MATCH_DEFAULT_ONLY);
         if (ri == null) {
             overwriteUserDictionaryPreference(editPersonalDictionary);
+        }
+
+        final Preference resetUserDictionary = findPreference("reset_user_history_dictionary");
+        if (resetUserDictionary != null) {
+            resetUserDictionary.setOnPreferenceClickListener(preference -> {
+                new AlertDialog.Builder(getActivity())
+                        .setTitle(R.string.reset_user_dictionary_confirmation_title)
+                        .setMessage(R.string.reset_user_dictionary_confirmation_message)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.reset_user_dictionary_confirm,
+                                (dialog, which) -> {
+                                    PersonalizationHelper.removeAllUserHistoryDictionaries(
+                                            getActivity().getApplicationContext());
+                                    Toast.makeText(getActivity(),
+                                            R.string.reset_user_dictionary_done,
+                                            Toast.LENGTH_SHORT).show();
+                                })
+                        .show();
+                return true;
+            });
         }
 
         mUseContactsPreference = (SwitchPreference) findPreference(Settings.PREF_KEY_USE_CONTACTS_DICT);
