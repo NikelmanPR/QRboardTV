@@ -196,6 +196,44 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private static final long QRBOARD_CLEAR_LONG_PRESS_TIMEOUT_MS = 300L;
     private int mQrboardCenterDownKey = Constants.CODE_UNSPECIFIED;
     private final Handler mQrboardMainHandler = new Handler(Looper.getMainLooper());
+    private final QrboardVoice mQrboardVoice = new QrboardVoice(this, this::onQrboardVoiceState);
+    private boolean mQrboardVoiceRemoteKeyDown;
+    private int mQrboardRemoteDevice;
+    private int mQrboardRemoteCode;
+    private boolean mQrboardVoiceCenterDown;
+    private static final int VOICE_TOUCH = 1, VOICE_REMOTE = 2, VOICE_CENTER = 3, VOICE_STRIP = 4;
+    private int mQrboardVoiceOwner;
+    private long mScreenMicDown;
+    private int mQrboardVoiceIconColor = android.graphics.Color.TRANSPARENT;
+    private boolean mQrboardPulsing;
+    private long mQrboardPulseStart;
+    private final Runnable mQrboardPulse = new Runnable() {
+        @Override public void run() {
+            if (!mQrboardPulsing) return;
+            final long elapsed = android.os.SystemClock.uptimeMillis() - mQrboardPulseStart;
+            setQrboardVoiceIconColor(VoiceUi.orange(elapsed));
+            mQrboardMainHandler.postDelayed(this, 32L);
+        }
+    };
+    static final class VoiceUi {
+        static int orange(long elapsed) {
+            final int alpha = 165 + (int)Math.round(90 * Math.cos(2 * Math.PI * (elapsed % 700L) / 700.0));
+            return (alpha << 24) | 0x00ff8900;
+        }
+        static boolean strip(boolean assistance, boolean suggestions, boolean password,
+                             boolean editorSuggestions, boolean completions) {
+            return assistance && suggestions && !password && (editorSuggestions || completions);
+        }
+    }
+    private final Runnable mRefreshQrboardOptions = () -> refreshQrboardOptions();
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener
+            mQrboardPrefListener = (prefs, key) -> {
+        if (Settings.PREF_VOICE_INPUT_KEY.equals(key) || Settings.PREF_SHOW_SUGGESTIONS.equals(key)
+                || Settings.PREF_INPUT_ASSISTANCE_ENABLED.equals(key)) {
+            mQrboardMainHandler.removeCallbacks(mRefreshQrboardOptions);
+            mQrboardMainHandler.post(mRefreshQrboardOptions);
+        }
+    };
     private QrboardPanel mQrboardPanel;
     private QrboardHttpServer mQrboardServer;
     private boolean mQrboardInputViewActive;
@@ -751,6 +789,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
 
         StatsUtils.onCreate(mSettings.getCurrent(), mRichImm);
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .registerOnSharedPreferenceChangeListener(mQrboardPrefListener);
     }
 
     // Has to be package-visible for unit tests
@@ -776,7 +816,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     private void refreshPersonalizationDictionarySession(
             final SettingsValues currentSettingsValues) {
-        if (!currentSettingsValues.mPersonalizationRequested) {
+        if (!currentSettingsValues.mUsePersonalizedDicts) {
             // Remove user history dictionaries.
             PersonalizationHelper.removeAllUserHistoryDictionaries(this);
             mDictionaryFacilitator.clearUserHistoryDictionary(this);
@@ -792,17 +832,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
         if (mHandler.hasPendingWaitForDictionaryLoad()) {
             mHandler.cancelWaitForDictionaryLoad();
-        }
-        if (isMainDictionaryAvailable) {
-            mHandler.post(() -> {
-                if (!isInputViewShown() || mQrboardManualEditing
-                        || !mSettings.getCurrent().needsToLookupSuggestions()) return;
-                if (mInputLogic.getComposingLength() > 0) {
-                    mHandler.postUpdateSuggestionStrip(SuggestedWords.INPUT_STYLE_TYPING);
-                } else {
-                    mHandler.postResumeSuggestions(false /* shouldDelay */);
-                }
-            });
+            mHandler.postResumeSuggestions(false /* shouldDelay */);
         }
     }
 
@@ -862,8 +892,13 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onDestroy() {
+        cancelQrboardDictation();
+        mQrboardVoice.close();
         stopQrboardServer();
         mDictionaryFacilitator.closeDictionaries();
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .unregisterOnSharedPreferenceChangeListener(mQrboardPrefListener);
+        mQrboardMainHandler.removeCallbacks(mRefreshQrboardOptions);
         mSettings.onDestroy();
         unregisterReceiver(mHideSoftInputReceiver);
         unregisterReceiver(mRingerModeChangeReceiver);
@@ -971,7 +1006,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mSuggestionStripView = (SuggestionStripView)view.findViewById(R.id.suggestion_strip_view);
         if (hasSuggestionStripView()) {
             mSuggestionStripView.setListener(this, view);
+            mSuggestionStripView.setVoiceIconColor(mQrboardVoiceIconColor);
         }
+        final MainKeyboardView keyboard = mKeyboardSwitcher.getMainKeyboardView();
+        if (keyboard != null) keyboard.setQrboardVoiceIconColor(mQrboardVoiceIconColor);
     }
 
     @Override
@@ -981,6 +1019,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onStartInput(final EditorInfo editorInfo, final boolean restarting) {
+        cancelQrboardDictation();
         // Preserve the pairing token, but do not extend the hidden-server grace period merely
         // because another safe editor receives focus. onStartInputView cancels the stop timer.
         if (!isQrboardSafeEditor(editorInfo)) {
@@ -1004,10 +1043,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
         mHandler.onStartInputView(editorInfo, restarting);
         mStatsUtilsManager.onStartInputView();
+        if (isQrboardSafeEditor(editorInfo)) {
+            final Locale locale = mRichImm == null ? null : mRichImm.getCurrentSubtypeLocale();
+            mQrboardVoice.warmUp(locale == null ? "ru" : locale.getLanguage());
+        }
     }
 
     @Override
     public void onFinishInputView(final boolean finishingInput) {
+        cancelQrboardDictation();
         mQrboardInputViewActive = false;
         scheduleQrboardServerStop();
         cancelTvDpadLongPress();
@@ -1025,6 +1069,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onFinishInput() {
+        cancelQrboardDictation();
         mQrboardInputViewActive = false;
         // Search/Enter commonly finishes one editor before the next field is opened.
         // Keep the HTTP endpoint alive briefly; onStartInput cancels this stop for a new
@@ -1035,6 +1080,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onCurrentInputMethodSubtypeChanged(final InputMethodSubtype subtype) {
+        cancelQrboardDictation();
         // Note that the calling sequence of onCreate() and onCurrentInputMethodSubtypeChanged()
         // is not guaranteed. It may even be called at the same time on a different thread.
         InputMethodSubtype oldSubtype = mRichImm.getCurrentSubtype().getRawSubtype();
@@ -1046,6 +1092,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     }
 
     void onStartInputInternal(final EditorInfo editorInfo, final boolean restarting) {
+        if (!restarting && mQrboardVoice.active()) cancelQrboardDictation();
         super.onStartInput(editorInfo, restarting);
 
         // If the primary hint language does not match the current subtype language, then try
@@ -1140,12 +1187,6 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         // In the practice, if it is, we should have gotten onConfigurationChanged so it should
         // be fine, but this is horribly confusing and must be fixed AS SOON AS POSSIBLE.
 
-        if (isDifferentTextField ||
-                !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
-            loadSettings();
-            currentSettingsValues = mSettings.getCurrent();
-        }
-
         // In some cases the input connection has not been reset yet and we can't access it. In
         // this case we will need to call loadKeyboard() later, when it's accessible, so that we
         // can go into the correct mode, so we need to do some housekeeping here.
@@ -1186,6 +1227,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             needToCallLoadKeyboardLater = false;
         }
 
+        if (isDifferentTextField ||
+                !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
+            loadSettings();
+        }
         if (isDifferentTextField) {
             mainKeyboardView.closing();
             currentSettingsValues = mSettings.getCurrent();
@@ -1203,6 +1248,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 // later call will be done in #retryResetCaches.
                 switcher.saveKeyboardState();
             }
+        } else if (switcher.getKeyboard() != null
+                && switcher.getKeyboard().mId.mHasShortcutKey != mSettings.getCurrent().mShowsVoiceInputKey) {
+            switcher.loadKeyboard(editorInfo, mSettings.getCurrent(), getCurrentAutoCapsState(),
+                    getCurrentRecapitalizeState());
         } else if (restarting) {
             // TODO: Come up with a more comprehensive way to reset the keyboard layout when
             // a keyboard layout set doesn't get reloaded in this method.
@@ -1232,23 +1281,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 currentSettingsValues.mGestureTrailEnabled,
                 currentSettingsValues.mGestureFloatingPreviewTextEnabled);
 
-        if (mSuggestionStripView != null) {
-            mSuggestionStripView.updateVisibility(shouldShowQrboardTopStrip(currentSettingsValues),
-                    isFullscreenMode());
-        }
-        final int dictionaryId = com.android.inputmethod.latin.utils.DictionaryInfoUtils
-                .getMainDictionaryResourceIdIfAvailableForLocale(getResources(),
-                        mRichImm.getCurrentSubtypeLocale());
-        Log.i("QRboardSuggest", "editor type=0x" + Integer.toHexString(editorInfo.inputType)
-                + " action=" + (editorInfo.imeOptions & EditorInfo.IME_MASK_ACTION)
-                + " assistance=" + currentSettingsValues.mInputAssistanceEnabled
-                + " lookup=" + currentSettingsValues.needsToLookupSuggestions()
-                + " candidates=" + currentSettingsValues.isSuggestionsEnabledPerUserSettings()
-                + " noLearning=" + currentSettingsValues.mInputAttributes.mNoLearning
-                + " searchOverride=" + currentSettingsValues.mInputAttributes.mQrboardSearchSuggestionsOverride
-                + " locale=" + mRichImm.getCurrentSubtypeLocale()
-                + " dictionaryResource=" + (dictionaryId != 0)
-                + " dictionaryReady=" + mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
+        updateQrboardStrip(mSettings.getCurrent());
+        logQrboardLayout();
         updateQrboardPanel(editorInfo);
         applyQrboardTransparency();
         mainKeyboardView.initializeDpadFocus();
@@ -1267,11 +1301,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onWindowHidden() {
+        cancelQrboardDictation();
         mQrboardInputViewActive = false;
         cancelTvDpadLongPress();
         scheduleQrboardServerStop();
         super.onWindowHidden();
-        if (mSuggestionStripView != null) mSuggestionStripView.clearDpadFocus();
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.closing();
@@ -1673,7 +1707,6 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private void prepareQrboardManualEdit(final InputConnection input) {
         mQrboardManualEditing = true;
         mHandler.cancelQrboardRecorrection();
-        setNeutralSuggestionStrip();
         // Finish composition before moving the caret, not after. Otherwise a composing word
         // retained by LatinIME can move the caret back to the end on the next key press.
         input.finishComposingText();
@@ -2323,10 +2356,234 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         return codePoint;
     }
 
+    private boolean updateQrboardStrip(final SettingsValues v) {
+        final boolean show = VoiceUi.strip(v.mInputAssistanceEnabled,
+                v.isSuggestionsEnabledPerUserSettings(), v.mInputAttributes.mIsPasswordField,
+                v.mInputAttributes.mShouldShowSuggestions, v.isApplicationSpecifiedCompletionsOn());
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.updateVisibility(show, isFullscreenMode());
+        }
+        return show;
+    }
+
+    private void logQrboardLayout() {
+        final Keyboard k = mKeyboardSwitcher.getKeyboard();
+        if (k == null) return;
+        final SettingsValues v = mSettings.getCurrent();
+        Log.i("QR18Voice", "Layout micSetting=" + v.mShowsVoiceInputKey
+                + " micKey=" + (k.getKey(Constants.CODE_SHORTCUT) != null)
+                + " suggestions=" + v.isSuggestionsEnabledPerUserSettings()
+                + " stripVisible=" + (mSuggestionStripView != null
+                        && mSuggestionStripView.getVisibility() == View.VISIBLE));
+    }
+
+    private void refreshQrboardOptions() {
+        final EditorInfo info = getCurrentInputEditorInfo();
+        if (!mQrboardInputViewActive || info == null || !isInputViewShown()) return;
+        final MainKeyboardView view = mKeyboardSwitcher.getMainKeyboardView();
+        if (view == null) return;
+        final SettingsValues settings = mSettings.getCurrent();
+        final Keyboard k = view.getKeyboard();
+        if (k != null && k.mId.mHasShortcutKey != settings.mShowsVoiceInputKey) {
+            final int selected = view.getDpadSelectedKeyCode();
+            mKeyboardSwitcher.loadKeyboard(info, settings, getCurrentAutoCapsState(),
+                    getCurrentRecapitalizeState());
+            view.restoreDpadFocus(selected);
+        }
+        updateQrboardStrip(settings);
+        logQrboardLayout();
+    }
+
+    private boolean qrboardVoiceEditor() {
+        return isQrboardSafeEditor(getCurrentInputEditorInfo())
+                && getCurrentInputConnection() != null;
+    }
+
+    private void setQrboardVoiceIconColor(final int color) {
+        mQrboardVoiceIconColor = color;
+        final MainKeyboardView keyboard = mKeyboardSwitcher.getMainKeyboardView();
+        if (keyboard != null) keyboard.setQrboardVoiceIconColor(color);
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setVoiceIconColor(color);
+        }
+    }
+
+    private final Runnable mClearVoiceCheck = () -> {
+        if (mQrboardVoiceIconColor == MainKeyboardView.QRBOARD_VOICE_ACCEPTED) {
+            setQrboardVoiceIconColor(android.graphics.Color.TRANSPARENT);
+        }
+    };
+
+    private void showVoiceCheck() {
+        mQrboardMainHandler.removeCallbacks(mClearVoiceCheck);
+        setQrboardVoiceIconColor(MainKeyboardView.QRBOARD_VOICE_ACCEPTED);
+        mQrboardMainHandler.postDelayed(mClearVoiceCheck, 3000L);
+    }
+
+    private void startQrboardPulse() {
+        if (mQrboardPulsing) return;
+        mQrboardPulsing = true;
+        mQrboardPulseStart = android.os.SystemClock.uptimeMillis();
+        mQrboardPulse.run();
+    }
+
+    private void stopQrboardPulse() {
+        mQrboardPulsing = false;
+        mQrboardMainHandler.removeCallbacks(mQrboardPulse);
+    }
+
+    private void onQrboardVoiceState(final QrboardVoice.State state) {
+        mQrboardMainHandler.removeCallbacks(mClearVoiceCheck);
+        switch (state) {
+            case PREPARING:
+                stopQrboardPulse();
+                setQrboardVoiceIconColor(0xffff3030);
+                break;
+            case RECORDING:
+            case SPEAKING:
+                if (!mQrboardPulsing) setQrboardVoiceIconColor(0xffff3030);
+                break;
+            case PROCESSING:
+                startQrboardPulse();
+                break;
+            default:
+                stopQrboardPulse();
+                mQrboardVoiceOwner = 0;
+                mQrboardVoiceRemoteKeyDown = false;
+                mQrboardVoiceCenterDown = false;
+                setQrboardVoiceIconColor(android.graphics.Color.TRANSPARENT);
+                break;
+        }
+    }
+
+    private void startQrboardDictation(final boolean autoStopOnSilence) {
+        if (!qrboardVoiceEditor()) {
+            onQrboardVoiceState(QrboardVoice.State.ERROR);
+            Toast.makeText(this, "Голосовой ввод недоступен для этого поля",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final String recordAudio = android.Manifest.permission.RECORD_AUDIO;
+        if (checkSelfPermission(recordAudio)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            PermissionsManager.get(getApplicationContext()).requestPermissions(granted -> {
+                if (granted) {
+                    Toast.makeText(this, "Доступ к микрофону разрешён. Нажмите микрофон ещё раз",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    onQrboardVoiceState(QrboardVoice.State.ERROR);
+                    Toast.makeText(this, "Для голосового ввода нужен доступ к микрофону",
+                            Toast.LENGTH_SHORT).show();
+                }
+            }, null, recordAudio);
+            return;
+        }
+
+        final InputConnection editor = getCurrentInputConnection();
+        final Locale currentLocale = mRichImm == null ? null : mRichImm.getCurrentSubtypeLocale();
+        final String language = currentLocale == null ? "ru" : currentLocale.getLanguage();
+        mQrboardVoice.start(language, autoStopOnSilence, text -> {
+            if (qrboardVoiceEditor() && getCurrentInputConnection() == editor) {
+                final MainKeyboardView before = mKeyboardSwitcher.getMainKeyboardView();
+                final int focus = before == null ? Constants.CODE_UNSPECIFIED
+                        : before.getDpadSelectedKeyCode();
+                prepareQrboardManualEdit(editor);
+                final boolean accepted = editor.commitText(text, 1);
+                if (accepted) {
+                    syncQrboardManualEdit(editor);
+                    resetQrboardSelectionState();
+                    final MainKeyboardView after = mKeyboardSwitcher.getMainKeyboardView();
+                    if (after != null && focus != Constants.CODE_UNSPECIFIED
+                            && (mSuggestionStripView == null || !mSuggestionStripView.isDpadFocusActive())) {
+                        after.restoreDpadFocus(focus);
+                    }
+                    showVoiceCheck();
+                    Log.i("QR18Voice", "Committed dictation, length=" + text.length()
+                            + " focusKept=" + (after != null && after.getDpadSelectedKeyCode() == focus));
+                } else {
+                    Toast.makeText(this, "Поле ввода отклонило текст",
+                            Toast.LENGTH_SHORT).show();
+                    onQrboardVoiceState(QrboardVoice.State.ERROR);
+                }
+            } else {
+                Log.i("QR18Voice", "Editor changed before text insertion");
+                Toast.makeText(this, "Поле ввода сменилось до вставки текста",
+                        Toast.LENGTH_SHORT).show();
+                onQrboardVoiceState(QrboardVoice.State.ERROR);
+            }
+        }, error -> Toast.makeText(this, error, Toast.LENGTH_SHORT).show());
+    }
+
+    private void beginQrboardVoiceHold(final int owner) {
+        if (mQrboardVoice.active() || mQrboardVoiceOwner != 0) {
+            if (owner != VOICE_REMOTE && mQrboardVoiceOwner == 0 && !mQrboardPulsing) {
+                startQrboardPulse();
+                mQrboardVoice.finish();
+            }
+            return;
+        }
+        Log.i("QR18Voice", "PTT DOWN source=" + owner);
+        mScreenMicDown = android.os.SystemClock.uptimeMillis();
+        startQrboardDictation(owner != VOICE_REMOTE);
+        if (mQrboardVoice.active()) mQrboardVoiceOwner = owner;
+    }
+
+    private void endQrboardVoiceHold(final int owner, final boolean cancelled) {
+        if (mQrboardVoiceOwner != owner) return;
+        mQrboardVoiceOwner = 0;
+        Log.i("QR18Voice", "PTT UP source=" + owner + " cancel=" + cancelled);
+        if (cancelled) mQrboardVoice.cancel();
+        else if (owner != VOICE_REMOTE && android.os.SystemClock.uptimeMillis() - mScreenMicDown < 500L) {
+            Log.i("QR18Voice", "Screen tap: listening until pause");
+        } else {
+            startQrboardPulse();
+            mQrboardVoice.finish();
+        }
+    }
+
+    @Override
+    public void onVoiceHoldStart() { beginQrboardVoiceHold(VOICE_STRIP); }
+
+    @Override
+    public void onVoiceHoldEnd(final boolean cancelled) {
+        endQrboardVoiceHold(VOICE_STRIP, cancelled);
+    }
+
+    private void cancelQrboardDictation() {
+        stopQrboardPulse();
+        mQrboardVoiceOwner = 0;
+        mQrboardVoiceRemoteKeyDown = false;
+        mQrboardVoiceCenterDown = false;
+        mQrboardVoice.cancel();
+    }
+
+    private static boolean isQrboardRemoteVoiceKey(final int code, final KeyEvent event) {
+        if (code == KeyEvent.KEYCODE_VOICE_ASSIST || code == KeyEvent.KEYCODE_ASSIST) return true;
+        // Xiaomi remote emits Linux KEY_F5 (63). MSC_SCAN 0x7003e is a HID usage.
+        if (code != KeyEvent.KEYCODE_F5 && event.getScanCode() != 63) return false;
+        final android.view.InputDevice d = event.getDevice();
+        final boolean remote = d != null && !d.isVirtual()
+                && (d.getKeyboardType() != android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC
+                || (d.getVendorId() == 0x2717 && d.getProductId() == 0x32b8));
+        if (event.getRepeatCount() == 0) {
+            Log.i("QR18Voice", "F5 candidate code=" + code + " scan=" + event.getScanCode()
+                    + " device=" + event.getDeviceId() + " accepted=" + remote);
+        }
+        return remote;
+    }
+
     // Implementation of {@link KeyboardActionListener}.
     @Override
     public void onCodeInput(final int codePoint, final int x, final int y,
             final boolean isKeyRepeat) {
+        if (codePoint == Constants.CODE_SHORTCUT) {
+            // Touch/DPAD PTT has already been handled by DOWN/UP. A direct accessibility
+            // click on the suggestion strip may still request a one-shot dictation.
+            if (x == Constants.SUGGESTION_STRIP_COORDINATE && !isKeyRepeat
+                    && !mQrboardVoice.active()) startQrboardDictation(true);
+            return;
+        }
         if (isQrboardEditingKey(codePoint)) {
             final MainKeyboardView view = mKeyboardSwitcher.getMainKeyboardView();
             final int focus = view == null ? Constants.CODE_UNSPECIFIED
@@ -2370,7 +2627,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         if (mQrboardManualEditing && (event.mCodePoint > 0
                 || event.mKeyCode == Constants.CODE_DELETE)) finishQrboardManualEditing();
         if (Constants.CODE_SHORTCUT == event.mKeyCode) {
-            mRichImm.switchToShortcutIme(this);
+            // Do not start a second recognition on the synthetic click at key release.
+            return;
         }
         final InputTransaction completeInputTransaction =
                 mInputLogic.onCodeInput(mSettings.getCurrent(), event,
@@ -2469,20 +2727,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // Called from PointerTracker through the KeyboardActionListener interface
     @Override
     public void onCancelInput() {
-        // User released a finger outside any key
-        // Nothing to do so far.
+        endQrboardVoiceHold(VOICE_TOUCH, true);
     }
 
     public boolean hasSuggestionStripView() {
         return null != mSuggestionStripView;
-    }
-
-    private boolean shouldShowQrboardTopStrip(final SettingsValues values) {
-        if (values.mInputAttributes.mIsPasswordField) return false;
-        return values.mShowsVoiceInputKey || (values.mInputAssistanceEnabled
-                && ((values.mInputAttributes.mShouldShowSuggestions
-                        && values.isSuggestionsEnabledPerUserSettings())
-                        || values.isApplicationSpecifiedCompletionsOn()));
     }
 
     private void setSuggestedWords(final SuggestedWords suggestedWords) {
@@ -2496,23 +2745,32 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             return;
         }
 
-        final boolean showTopStrip = shouldShowQrboardTopStrip(currentSettingsValues);
-        final boolean showWordCandidates = currentSettingsValues.mInputAssistanceEnabled
-                && !currentSettingsValues.mInputAttributes.mIsPasswordField
-                && ((currentSettingsValues.mInputAttributes.mShouldShowSuggestions
-                        && currentSettingsValues.isSuggestionsEnabledPerUserSettings())
-                        || currentSettingsValues.isApplicationSpecifiedCompletionsOn());
-        mSuggestionStripView.updateVisibility(showTopStrip, isFullscreenMode());
-        final SuggestedWords displayWords = showWordCandidates && !mQrboardManualEditing
-                ? suggestedWords : SuggestedWords.getEmptyInstance();
-        mSuggestionStripView.setSuggestions(displayWords,
-                mRichImm.getCurrentSubtype().isRtlSubtype());
-        // Diagnostics intentionally contain no entered text or dictionary candidates.
-        if (showWordCandidates) {
-            Log.i("QRboardSuggest", "update composing=" + mInputLogic.getComposingLength()
-                    + " resultCount=" + suggestedWords.size()
-                    + " displayCount=" + displayWords.size()
-                    + " dictionaryReady=" + mDictionaryFacilitator.hasAtLeastOneInitializedMainDictionary());
+        if (!updateQrboardStrip(currentSettingsValues)) return;
+        final boolean shouldShowImportantNotice =
+                ImportantNoticeUtils.shouldShowImportantNotice(this, currentSettingsValues);
+
+        final boolean isEmptyApplicationSpecifiedCompletions =
+                currentSettingsValues.isApplicationSpecifiedCompletionsOn()
+                && suggestedWords.isEmpty();
+        final boolean noSuggestionsFromDictionaries = suggestedWords.isEmpty()
+                || suggestedWords.isPunctuationSuggestions()
+                || isEmptyApplicationSpecifiedCompletions;
+        final boolean isBeginningOfSentencePrediction = (suggestedWords.mInputStyle
+                == SuggestedWords.INPUT_STYLE_BEGINNING_OF_SENTENCE_PREDICTION);
+        final boolean noSuggestionsToOverrideImportantNotice = noSuggestionsFromDictionaries
+                || isBeginningOfSentencePrediction;
+        if (shouldShowImportantNotice && noSuggestionsToOverrideImportantNotice) {
+            if (mSuggestionStripView.maybeShowImportantNoticeTitle()) {
+                return;
+            }
+        }
+
+        if (currentSettingsValues.isSuggestionsEnabledPerUserSettings()
+                || currentSettingsValues.isApplicationSpecifiedCompletionsOn()
+                // We should clear the contextual strip if there is no suggestion from dictionaries.
+                || noSuggestionsFromDictionaries) {
+            mSuggestionStripView.setSuggestions(suggestedWords,
+                    mRichImm.getCurrentSubtype().isRtlSubtype());
         }
     }
 
@@ -2648,6 +2906,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     @Override
     public void onPressKey(final int primaryCode, final int repeatCount,
             final boolean isSinglePointer) {
+        if (primaryCode == Constants.CODE_SHORTCUT) {
+            if (repeatCount == 0) beginQrboardVoiceHold(VOICE_TOUCH);
+            return;
+        }
         if (!isQrboardEditingKey(primaryCode)) {
             mKeyboardSwitcher.onPressKey(primaryCode, isSinglePointer, getCurrentAutoCapsState(),
                     getCurrentRecapitalizeState());
@@ -2659,6 +2921,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // press matching call is {@link #onPressKey(int,int,boolean)} above.
     @Override
     public void onReleaseKey(final int primaryCode, final boolean withSliding) {
+        if (primaryCode == Constants.CODE_SHORTCUT) {
+            endQrboardVoiceHold(VOICE_TOUCH, withSliding);
+            return;
+        }
         if (!isQrboardEditingKey(primaryCode)) {
             mKeyboardSwitcher.onReleaseKey(primaryCode, withSliding, getCurrentAutoCapsState(),
                     getCurrentRecapitalizeState());
@@ -2696,6 +2962,38 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // Hooks for hardware keyboard and Android TV remote.
     @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent keyEvent) {
+        if (isQrboardRemoteVoiceKey(keyCode, keyEvent) && qrboardVoiceEditor()) {
+            if (keyEvent.getRepeatCount() == 0) {
+                if (mQrboardVoiceOwner == VOICE_REMOTE) cancelQrboardDictation();
+                mQrboardVoiceRemoteKeyDown = true;
+                mQrboardRemoteDevice = keyEvent.getDeviceId();
+                mQrboardRemoteCode = keyCode;
+                Log.i("QR18Voice", "Remote DOWN key=" + keyCode
+                        + " scan=" + keyEvent.getScanCode());
+                if (!QrboardVoice.joinRemotePress()) beginQrboardVoiceHold(VOICE_REMOTE);
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && mQrboardVoice.active()) {
+            cancelQrboardDictation();
+            mTvDpadBackKeyConsumed = true;
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && mQrboardVoiceCenterDown) {
+            if (keyEvent.getRepeatCount() == 0) cancelQrboardDictation();
+            else return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && isInputViewShown()
+                && (mSuggestionStripView == null || !mSuggestionStripView.isDpadFocusActive())) {
+            final MainKeyboardView keyboard = mKeyboardSwitcher.getMainKeyboardView();
+            if (keyboard != null && keyboard.getDpadSelectedKeyCode() == Constants.CODE_SHORTCUT) {
+                if (keyEvent.getRepeatCount() == 0) {
+                    mQrboardVoiceCenterDown = true;
+                    beginQrboardVoiceHold(VOICE_CENTER);
+                }
+                return true;
+            }
+        }
         if (mEmojiAltPhysicalKeyDetector == null) {
             mEmojiAltPhysicalKeyDetector = new EmojiAltPhysicalKeyDetector(
                     getApplicationContext().getResources());
@@ -2735,17 +3033,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             }
 
             final MainKeyboardView tvKeyboard = mKeyboardSwitcher.getMainKeyboardView();
-            if (keyCode == KeyEvent.KEYCODE_ENTER && mConsumedTvDpadKeys.get(keyCode) != null) {
-                return true;
-            }
             if (mSuggestionStripView != null && mSuggestionStripView.isDpadFocusActive()) {
-                if (keyCode == KeyEvent.KEYCODE_ENTER) {
-                    mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
-                    if (keyEvent.getRepeatCount() == 0) {
-                        mSuggestionStripView.activateDpadFocusedSuggestion();
-                    }
-                    return true;
-                }
                 if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
                     if (!mTvDpadCenterDown) {
                         mTvDpadCenterDown = true;
@@ -2763,7 +3051,6 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 }
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP && tvKeyboard != null
-                    && !tvKeyboard.isShowingMoreKeysPanel()
                     && tvKeyboard.isDpadSelectedTopRow() && mSuggestionStripView != null
                     && mSuggestionStripView.enterDpadFocus()) {
                 mConsumedTvDpadKeys.put(keyCode, Boolean.TRUE);
@@ -2813,6 +3100,20 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public boolean onKeyUp(final int keyCode, final KeyEvent keyEvent) {
+        if (mQrboardVoiceRemoteKeyDown && mQrboardRemoteCode == keyCode
+                && mQrboardRemoteDevice == keyEvent.getDeviceId()) {
+            mQrboardVoiceRemoteKeyDown = false;
+            Log.i("QR18Voice", "Remote UP key=" + keyCode
+                    + " scan=" + keyEvent.getScanCode());
+            if (!QrboardVoice.releaseRemotePress(keyEvent.isCanceled()))
+                endQrboardVoiceHold(VOICE_REMOTE, keyEvent.isCanceled());
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && mQrboardVoiceCenterDown) {
+            mQrboardVoiceCenterDown = false;
+            endQrboardVoiceHold(VOICE_CENTER, keyEvent.isCanceled());
+            return true;
+        }
         if (mEmojiAltPhysicalKeyDetector == null) {
             mEmojiAltPhysicalKeyDetector = new EmojiAltPhysicalKeyDetector(
                     getApplicationContext().getResources());

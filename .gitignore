@@ -21,3 +21,8 @@ BuildLogs/
 .cxx/
 *.idsig
 local.properties
+
+# Verified by PrepareVoice.java
+/libs/*.aar
+/src/main/assets/vosk-model-*.zip
+*.part

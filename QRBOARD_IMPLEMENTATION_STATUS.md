@@ -1,3 +1,7 @@
+# QRboard TV 1.8
+
+Current voice usage and checks are documented in [README](README.md) and [VOICE_TESTS_RU](VOICE_TESTS_RU.md). The following notes describe earlier milestones.
+
 # QRboard implementation status
 
 ## Source baseline

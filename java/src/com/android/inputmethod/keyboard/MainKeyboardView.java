@@ -1044,6 +1044,17 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         return super.onHoverEvent(event);
     }
 
+    public static final int QRBOARD_VOICE_ACCEPTED = 0xff24c96b;
+    private int mQrboardVoiceColor = Color.TRANSPARENT;
+    private final Paint mQrboardVoicePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    public void setQrboardVoiceIconColor(final int color) {
+        mQrboardVoiceColor = color;
+        final Keyboard keyboard = getKeyboard();
+        final Key shortcut = keyboard == null ? null : keyboard.getKey(Constants.CODE_SHORTCUT);
+        if (shortcut != null) invalidateKey(shortcut);
+    }
+
     public void updateShortcutKey(final boolean available) {
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -1053,7 +1064,8 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         if (shortcutKey == null) {
             return;
         }
-        shortcutKey.setEnabled(available);
+        // QRboard owns this key; readiness of a different IME is irrelevant.
+        shortcutKey.setEnabled(true);
         invalidateKey(shortcutKey);
     }
 
@@ -1088,6 +1100,33 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     @Override
     protected void onDrawKeyTopVisuals(final Key key, final Canvas canvas, final Paint paint,
             final KeyDrawParams params) {
+        if (key.getCode() == Constants.CODE_SHORTCUT) {
+            final Paint mic = mQrboardVoicePaint;
+            final float cx = key.getDrawWidth() * 0.5f;
+            final float cy = key.getHeight() * 0.5f;
+            final float u = Math.min(key.getDrawWidth(), key.getHeight()) * 0.045f;
+            mic.setColor(mQrboardVoiceColor == Color.TRANSPARENT
+                    ? key.selectTextColor(params) : mQrboardVoiceColor);
+            if (mQrboardVoiceColor == QRBOARD_VOICE_ACCEPTED) {
+                mic.setStyle(Paint.Style.STROKE);
+                mic.setStrokeCap(Paint.Cap.ROUND);
+                mic.setStrokeWidth(2.15f * u);
+                canvas.drawLine(cx - 5.7f*u, cy, cx - 1.7f*u, cy + 4*u, mic);
+                canvas.drawLine(cx - 1.7f*u, cy + 4*u, cx + 6*u, cy - 4.5f*u, mic);
+                return;
+            }
+            mic.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(cx - 2*u, cy - 5*u, cx + 2*u, cy + 2*u,
+                    2*u, 2*u, mic);
+            mic.setStyle(Paint.Style.STROKE);
+            mic.setStrokeWidth(1.15f*u);
+            mic.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawArc(cx - 3.8f*u, cy - 3.4f*u, cx + 3.8f*u, cy + 4.4f*u,
+                    0, 180, false, mic);
+            canvas.drawLine(cx, cy + 4.4f*u, cx, cy + 6.4f*u, mic);
+            canvas.drawLine(cx - 2.2f*u, cy + 6.4f*u, cx + 2.2f*u, cy + 6.4f*u, mic);
+            return;
+        }
         if (key.altCodeWhileTyping() && key.isEnabled()) {
             params.mAnimAlpha = mAltCodeKeyWhileTypingAnimAlpha;
         }

@@ -37,6 +37,26 @@
     </switch>
     <include
         latin:keyboardLayout="@xml/key_styles_settings" />
+    <!-- QRboard TV cursor and text-editing keys. Long OK opens the action popup. -->
+    <key-style
+        latin:styleName="qrboardCursorKeyBaseStyle"
+        latin:keyLabelFlags="fontNormal|followFunctionalTextColor|hasPopupHint|autoXScale"
+        latin:keyActionFlags="noKeyPreview|enableLongPress"
+        latin:backgroundType="functional"
+        latin:moreKeys="!fixedColumnOrder!2,!needsDividers!,Выделить|!code/key_select_text,Всё|!code/key_select_all,Копировать|!code/key_copy,Вырезать|!code/key_cut,Вставить|!code/key_paste,Отмена|!code/key_cancel_selection" />
+    <key-style
+        latin:styleName="qrboardCursorLeftKeyStyle"
+        latin:keySpec="←|!code/key_cursor_left"
+        latin:parentStyle="qrboardCursorKeyBaseStyle" />
+    <key-style
+        latin:styleName="qrboardCursorRightKeyStyle"
+        latin:keySpec="→|!code/key_cursor_right"
+        latin:parentStyle="qrboardCursorKeyBaseStyle" />
+    <key-style
+        latin:styleName="qrboardVoiceKeyStyle"
+        latin:keySpec="!icon/shortcut_key|!code/key_shortcut"
+        latin:keyActionFlags="noKeyPreview"
+        latin:backgroundType="functional" />
     <!-- Functional key styles -->
     <!-- Base style for shift key. A single space is used for base label in moreKeys. -->
     <key-style

@@ -75,7 +75,6 @@ public class SettingsValues {
     public final boolean mInputAssistanceEnabled;
     public final boolean mUseContactsDict;
     public final boolean mUsePersonalizedDicts;
-    public final boolean mPersonalizationRequested;
     public final boolean mUseDoubleSpacePeriod;
     public final boolean mBlockPotentiallyOffensive;
     public final boolean mSpaceTrackpadEnabled;
@@ -157,8 +156,8 @@ public class SettingsValues {
                 Settings.PREF_INPUT_ASSISTANCE_ENABLED, true);
         mUseContactsDict = mInputAssistanceEnabled
                 && prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
-        mPersonalizationRequested = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
-        mUsePersonalizedDicts = mInputAssistanceEnabled && mPersonalizationRequested;
+        mUsePersonalizedDicts = mInputAssistanceEnabled
+                && prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
         mUseDoubleSpacePeriod = prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, true)
                 && inputAttributes.mIsGeneralTextInput;
         mBlockPotentiallyOffensive = Settings.readBlockPotentiallyOffensive(prefs, res);
@@ -197,10 +196,9 @@ public class SettingsValues {
         mGestureFloatingPreviewTextEnabled = !mInputAttributes.mDisableGestureFloatingPreviewText
                 && prefs.getBoolean(Settings.PREF_GESTURE_FLOATING_PREVIEW_TEXT, true);
         mAutoCorrectionEnabledPerUserSettings = mAutoCorrectEnabled
-                && mInputAttributes.mShouldShowSuggestions && !mInputAttributes.mInputTypeNoAutoCorrect;
-        // NO_PERSONALIZED_LEARNING prohibits learning, not ordinary dictionary lookup.
+                && !mInputAttributes.mInputTypeNoAutoCorrect;
         mSuggestionsEnabledPerUserSettings = mInputAssistanceEnabled
-                && readSuggestionsEnabled(prefs);
+                && !mInputAttributes.mNoLearning && readSuggestionsEnabled(prefs);
         mIsInternal = Settings.isInternal(prefs);
         mHasCustomKeyPreviewAnimationParams = prefs.getBoolean(
                 DebugSettings.PREF_HAS_CUSTOM_KEY_PREVIEW_ANIMATION_PARAMS, false);
@@ -258,10 +256,7 @@ public class SettingsValues {
     }
 
     public boolean isPersonalizationEnabled() {
-        return mUsePersonalizedDicts && !mInputAttributes.mNoLearning
-                && !mInputAttributes.mIsPasswordField && mInputAttributes.mIsGeneralTextInput
-                && mInputAttributes.mShouldShowSuggestions
-                && !mInputAttributes.mQrboardSearchSuggestionsOverride;
+        return mUsePersonalizedDicts;
     }
 
     public boolean isWordSeparator(final int code) {

@@ -18,8 +18,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
      coreApp="true"
      package="com.android.inputmethod.latin"
-     android:versionCode="44">
+     android:versionCode="58">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -95,6 +96,18 @@
                  android:resource="@xml/spellchecker"/>
         </service>
 
+        <!-- Offline Vosk recognition provider for applications using Android SpeechRecognizer. -->
+        <service android:name="com.android.inputmethod.latin.QrboardRecognitionService"
+             android:label="@string/english_ime_name"
+             android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE"
+             android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService"/>
+            </intent-filter>
+            <meta-data android:name="android.speech"
+                 android:resource="@xml/qrboard_recognition_service"/>
+        </service>
+
         <service android:name="com.android.inputmethod.dictionarypack.DictionaryService"
              android:label="@string/dictionary_service_name">
         </service>
@@ -121,6 +134,19 @@
              android:theme="@android:style/Theme.Translucent.NoTitleBar"
              android:exported="false"
              android:taskAffinity="">
+        </activity>
+
+        <!-- Handles apps that launch RecognizerIntent directly instead of SpeechRecognizer. -->
+        <activity android:name="com.android.inputmethod.latin.QrboardRecognitionActivity"
+             android:theme="@style/platformActivityTheme"
+             android:label="@string/english_ime_name"
+             android:excludeFromRecents="true"
+             android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.action.RECOGNIZE_SPEECH"/>
+                <action android:name="android.speech.action.WEB_SEARCH"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
         </activity>
 
         <activity android:name=".setup.SetupWizardActivity"

@@ -60,11 +60,6 @@
         android:summary="@string/prefs_block_potentially_offensive_summary"
         android:defaultValue="@bool/config_block_potentially_offensive"
         android:persistent="true" />
-    <Preference
-        android:key="reset_user_history_dictionary"
-        android:dependency="pref_input_assistance_enabled"
-        android:title="@string/reset_user_dictionary_title"
-        android:summary="@string/reset_user_dictionary_summary" />
     <CheckBoxPreference
         android:key="pref_key_use_contacts_dict"
         android:dependency="pref_input_assistance_enabled"

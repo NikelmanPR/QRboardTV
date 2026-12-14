@@ -60,14 +60,6 @@
     <string name="use_contacts_dict" msgid="1625971825786907643">"Подсказывать имена"</string>
     <string name="use_contacts_dict_summary" msgid="3820744038619192013">"Подсказывать исправления на основе имен из списка контактов"</string>
     <string name="use_personalized_dicts">Персонализация подсказок</string>
-    <string name="reset_user_dictionary_title">Сбросить пользовательский словарь</string>
-    <string name="reset_user_dictionary_summary">Удалить слова, которые клавиатура запомнила для персонализации подсказок. Встроенные словари не затрагиваются.</string>
-    <string name="reset_user_dictionary_confirmation_title">Сбросить пользовательский словарь?</string>
-    <string name="reset_user_dictionary_confirmation_message">Все слова, запомненные клавиатурой для персонализации подсказок, будут удалены. Встроенные языковые словари останутся без изменений.</string>
-    <string name="reset_user_dictionary_confirm">Сбросить</string>
-    <string name="reset_user_dictionary_done">Пользовательский словарь сброшен.</string>
-    <string name="suggestion_carousel_previous">Предыдущие подсказки</string>
-    <string name="suggestion_carousel_next">Следующие подсказки</string>
     <string name="enable_metrics_logging" msgid="5113593293708535701">"Помочь улучшить приложение <xliff:g id="APPLICATION_NAME">%s</xliff:g>"</string>
     <string name="use_double_space_period" msgid="7172135098923900609">"Точки автоматически"</string>
     <string name="use_double_space_period_summary" msgid="7812112507596640969">"Вводить точку с пробелом двойным нажатием пробела."</string>

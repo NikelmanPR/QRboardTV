@@ -117,14 +117,6 @@
 
     <!-- Option name for enabling the use by the keyboards of sent/received messages, e-mail and typing history to improve suggestion accuracy [CHAR LIMIT=25] -->
     <string name="use_personalized_dicts">Personalization</string>
-    <string name="reset_user_dictionary_title">Reset user dictionary</string>
-    <string name="reset_user_dictionary_summary">Delete words learned by the keyboard for personalized suggestions. Built-in dictionaries are not affected.</string>
-    <string name="reset_user_dictionary_confirmation_title">Reset user dictionary?</string>
-    <string name="reset_user_dictionary_confirmation_message">All words learned by the keyboard for personalized suggestions will be deleted. Built-in language dictionaries will remain unchanged.</string>
-    <string name="reset_user_dictionary_confirm">Reset</string>
-    <string name="reset_user_dictionary_done">User dictionary has been reset.</string>
-    <string name="suggestion_carousel_previous">Previous suggestions</string>
-    <string name="suggestion_carousel_next">Next suggestions</string>
 
     <!-- Option to enable sending usage statistics -->
     <string name="enable_metrics_logging">"Improve <xliff:g id="APPLICATION_NAME" example="Android Keyboard">%s</xliff:g>"</string>
