@@ -242,60 +242,158 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
 
     public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage) {
         final boolean restoreDpadFocus = mDpadFocusActive;
-        final int previousPosition = mDpadFocusedPosition;
+        final String previous = restoreDpadFocus ?
+                mSuggestedWords.getLabel(ring.get(mDpadFocusedPosition)) : null;
         clear();
         mStripVisibilityGroup.setLayoutDirection(isRtlLanguage);
         mSuggestedWords = suggestedWords;
         mStartIndexOfMoreSuggestions = mLayoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
                 getContext(), mSuggestedWords, mSuggestionsStrip, this);
         mStripVisibilityGroup.showSuggestionsStrip();
+        prepareRing(isRtlLanguage);
+        if (!suggestedWords.isEmpty()) {
+            final boolean unmeasured = mSuggestionsStrip.getWidth() == 0;
+            post(() -> {
+                if (mSuggestedWords != suggestedWords || !isShown()) return;
+                if (unmeasured && mSuggestionsStrip.getWidth() > 0) {
+                    setSuggestions(suggestedWords, isRtlLanguage);
+                    return;
+                }
+                int visibleWords = 0;
+                for (TextView word : mWordViews) {
+                    if (word.getParent() == mSuggestionsStrip && word.isShown()
+                            && word.getWidth() > 0 && word.getHeight() > 0
+                            && word.length() > 0) visibleWords++;
+                }
+                android.util.Log.i("QR20Suggest", "visibleWords=" + visibleWords
+                        + " stripWidth=" + mSuggestionsStrip.getWidth());
+            });
+        }
         if (restoreDpadFocus) {
-            final boolean[] available = getAvailableDpadSuggestions();
-            final int restorePosition = previousPosition >= 0
-                    && previousPosition < available.length && available[previousPosition]
-                    ? previousPosition
-                    : SuggestionDpadNavigator.findInitialPosition(available);
-            focusDpadSuggestion(restorePosition);
+            for(int i=0;i<ring.size();i++) {
+                if(TextUtils.equals(previous,mSuggestedWords.getLabel(ring.get(i)))) {
+                    initial=i;
+                    break;
+                }
+            }
+            enterDpadFocus();
         }
     }
 
-    private boolean[] getAvailableDpadSuggestions() {
-        final boolean[] available = new boolean[mWordViews.size()];
-        for (int i = 0; i < mWordViews.size(); i++) {
-            final TextView word = mWordViews.get(i);
-            available[i] = word.getParent() == mSuggestionsStrip
-                    && word.getTag() instanceof Integer && word.isEnabled();
-        }
-        return available;
+    private final ArrayList<Integer> ring = new ArrayList<>();
+    private final ArrayList<View> idleViews = new ArrayList<>();
+    private int initial;
+    private int normalColor;
+    private boolean rtl;
+
+    private int px(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 
-    private void focusDpadSuggestion(final int position) {
-        final boolean[] available = getAvailableDpadSuggestions();
-        if (position < 0 || position >= available.length || !available[position]) return;
-        if (!mDpadFocusActive) {
-            mSavedKeyboardDpadKeyCode = mMainKeyboardView == null
-                    ? Constants.CODE_UNSPECIFIED : mMainKeyboardView.getDpadSelectedKeyCode();
-            if (mMainKeyboardView != null) mMainKeyboardView.clearDpadSelection();
+    private void prepareRing(boolean reverse) {
+        rtl = reverse;
+        ring.clear();
+        initial = 0;
+        int distance = Integer.MAX_VALUE;
+        final int middle = mSuggestionsStrip.getChildCount()/2;
+        for (int i=0; i<mSuggestionsStrip.getChildCount(); ++i) {
+            View v=mSuggestionsStrip.getChildAt(i);
+            if (!(v instanceof TextView) || !(v.getTag() instanceof Integer) || !v.isEnabled()) continue;
+            int index=(Integer)v.getTag();
+            if(index<0 || index>=mSuggestedWords.size() || ring.contains(index)
+                    || TextUtils.isEmpty(mSuggestedWords.getLabel(index))) continue;
+            if(Math.abs(i-middle)<distance) {
+                distance=Math.abs(i-middle);
+                initial=ring.size();
+                normalColor=((TextView)v).getCurrentTextColor();
+            }
+            ring.add(index);
         }
-        if (mDpadFocusedPosition >= 0 && mDpadFocusedPosition < mWordViews.size()) {
-            mWordViews.get(mDpadFocusedPosition).setPressed(false);
+        if(ring.isEmpty())return;
+        for(int i=0;i<mSuggestedWords.size();++i) {
+            if(!ring.contains(i) && !mSuggestedWords.getInfo(i).isKindOf(SuggestedWordInfo.KIND_TYPED)
+                    && !TextUtils.isEmpty(mSuggestedWords.getLabel(i))) ring.add(i);
         }
-        mDpadFocusActive = true;
-        mDpadFocusedPosition = position;
-        mWordViews.get(position).setPressed(true);
+        if(ring.size()>1) {
+            addArrow(true);
+            addArrow(false);
+        }
+    }
+
+    private void addArrow(boolean first) {
+        final boolean right = first == rtl;
+        TextView a=new TextView(getContext());
+        a.setGravity(android.view.Gravity.CENTER);
+        a.setIncludeFontPadding(false);
+        a.setText(right ? "\u276f" : "\u276e");
+        a.setTextSize(TypedValue.COMPLEX_UNIT_DIP,18);
+        a.setTextColor(normalColor);
+        a.setContentDescription(right ? "Вправо" : "Влево");
+        a.setOnClickListener(v -> {
+            if(isDpadFocusActive() || enterDpadFocus()) moveRing(right);
+        });
+        a.setFocusable(false);
+        mSuggestionsStrip.addView(a,first ? 0 : -1,new android.widget.LinearLayout.LayoutParams(px(32),-1));
+    }
+
+    private void drawRing() {
+        mSuggestionsStrip.removeAllViews();
+        if(ring.size()>1)addArrow(true);
+        final int n=ring.size();
+        for(int slot=0;slot<Math.min(n,3);slot++) {
+            int pos=SuggestionDpadNavigator.slot(n,mDpadFocusedPosition,slot);
+            int index=ring.get(pos);
+            boolean selected=pos==mDpadFocusedPosition;
+            TextView word=new TextView(getContext());
+            word.setSingleLine(true);
+            word.setEllipsize(TextUtils.TruncateAt.END);
+            word.setGravity(android.view.Gravity.CENTER);
+            word.setIncludeFontPadding(false);
+            word.setTextSize(TypedValue.COMPLEX_UNIT_DIP,16);
+            word.setText(mSuggestedWords.getLabel(index));
+            word.setTag(index);
+            word.setOnClickListener(this);
+            word.setFocusable(false);
+            word.setSelected(selected);
+            word.setTextColor(selected ? Color.WHITE : normalColor);
+            if(selected) {
+                android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+                bg.setColor(0xff005bbb);
+                bg.setCornerRadius(px(10));
+                bg.setStroke(px(2),0xff78e9ff);
+                word.setBackground(bg);
+                word.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            }
+            word.setPadding(px(8),0,px(8),0);
+            android.widget.LinearLayout.LayoutParams lp=new android.widget.LinearLayout.LayoutParams(0,-1,selected && n>=3 ? 1.35f:1f);
+            lp.setMargins(px(3),px(2),px(3),px(2));
+            mSuggestionsStrip.addView(word,lp);
+        }
+        if(n>1)addArrow(false);
+    }
+
+    private void moveRing(boolean right) {
+        if(ring.size()<2)return;
+        mDpadFocusedPosition=SuggestionDpadNavigator.rotate(ring.size(),mDpadFocusedPosition,right,rtl);
+        drawRing();
     }
 
     public boolean canEnterDpadFocus() {
-        return getVisibility() == VISIBLE && mSuggestionsStrip.getVisibility() == VISIBLE
-                && SuggestionDpadNavigator.findInitialPosition(getAvailableDpadSuggestions()) >= 0;
+        return getVisibility()==VISIBLE && mSuggestionsStrip.getVisibility()==VISIBLE && !ring.isEmpty();
     }
 
     public boolean enterDpadFocus() {
-        if (!canEnterDpadFocus()) return false;
-        final int initial = SuggestionDpadNavigator.findInitialPosition(
-                getAvailableDpadSuggestions());
-        focusDpadSuggestion(initial);
-        return mDpadFocusActive;
+        if(!canEnterDpadFocus())return false;
+        if(mDpadFocusActive)return true;
+        mSavedKeyboardDpadKeyCode=mMainKeyboardView==null ? Constants.CODE_UNSPECIFIED :
+                mMainKeyboardView.getDpadSelectedKeyCode();
+        if(mMainKeyboardView!=null)mMainKeyboardView.clearDpadSelection();
+        idleViews.clear();
+        for(int i=0;i<mSuggestionsStrip.getChildCount();i++)idleViews.add(mSuggestionsStrip.getChildAt(i));
+        mDpadFocusActive=true;
+        mDpadFocusedPosition=initial;
+        drawRing();
+        return true;
     }
 
     public boolean isDpadFocusActive() {
@@ -312,12 +410,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
         if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) return true;
         if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
                 || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-            final boolean physicalRight = keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
-            final boolean rtl = ViewCompat.getLayoutDirection(this)
-                    == ViewCompat.LAYOUT_DIRECTION_RTL;
-            final int next = SuggestionDpadNavigator.findNextPosition(
-                    mDpadFocusedPosition, physicalRight, rtl, getAvailableDpadSuggestions());
-            if (next != mDpadFocusedPosition) focusDpadSuggestion(next);
+            moveRing(keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
             return true;
         }
         return false;
@@ -326,12 +419,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     /** Activates the highlighted word using the regular AOSP suggestion-selection path. */
     public void activateDpadFocusedSuggestion() {
         if (!isDpadFocusActive() || mListener == null) return;
-        final Object tag = mWordViews.get(mDpadFocusedPosition).getTag();
-        if (!(tag instanceof Integer)) {
-            clearDpadFocus();
-            return;
-        }
-        final int index = (Integer)tag;
+        final int index = ring.get(mDpadFocusedPosition);
         if (index < 0 || index >= mSuggestedWords.size()) {
             clearDpadFocus();
             return;
@@ -347,9 +435,10 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     }
 
     private void clearDpadFocus(final boolean restoreKeyboardFocus) {
-        if (mDpadFocusedPosition >= 0 && mDpadFocusedPosition < mWordViews.size()) {
-            mWordViews.get(mDpadFocusedPosition).setPressed(false);
-        }
+        if (!mDpadFocusActive) return;
+        mSuggestionsStrip.removeAllViews();
+        for(View child:idleViews)mSuggestionsStrip.addView(child);
+        idleViews.clear();
         mDpadFocusedPosition = -1;
         mDpadFocusActive = false;
         if (restoreKeyboardFocus && mMainKeyboardView != null) {
@@ -394,6 +483,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
 
     public void clear() {
         clearDpadFocus();
+        ring.clear();
         mSuggestionsStrip.removeAllViews();
         removeAllDebugInfoViews();
         mStripVisibilityGroup.showSuggestionsStrip();

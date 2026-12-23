@@ -44,6 +44,11 @@ public final class SettingsActivity extends PreferenceActivity
     @Override
     protected void onCreate(final Bundle savedState) {
         super.onCreate(savedState);
+        if (DEFAULT_FRAGMENT.equals(getIntent().getStringExtra(EXTRA_SHOW_FRAGMENT))) {
+            startActivity(new Intent(this,TvSettings.class));
+            finish();
+            return;
+        }
         final ActionBar actionBar = getActionBar();
         final Intent intent = getIntent();
         if (actionBar != null) {

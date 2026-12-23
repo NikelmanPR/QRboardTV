@@ -192,9 +192,9 @@ public final class CustomInputStyleSettingsFragment extends CustomPreferenceFrag
         if (findDuplicatedSubtype(subtype) == null) {
             final InputMethodSubtype[] subTypes = saveAndGetSubTypes();
             mRichImm.setAdditionalInputMethodSubtypes(subTypes);
-            mSubtypePreferenceKeyForSubtypeEnabler = stylePref.getKey();
-            mSubtypeEnablerNotificationDialog = createDialog();
-            mSubtypeEnablerNotificationDialog.show();
+            android.widget.Toast.makeText(getActivity(),
+                    "Раскладка добавлена. Включите её в разделе «Языки» QRboard TV.",
+                    android.widget.Toast.LENGTH_LONG).show();
             return;
         }
 

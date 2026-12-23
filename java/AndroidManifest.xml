@@ -18,8 +18,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
      coreApp="true"
      package="com.android.inputmethod.latin"
-     android:versionCode="58">
+     android:versionCode="61">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
@@ -62,7 +63,7 @@
         </intent>
     </queries>
 
-    <application android:usesCleartextTraffic="true" android:label="@string/english_ime_name"
+    <application android:name=".QrApplication" android:usesCleartextTraffic="true" android:label="@string/english_ime_name"
          android:icon="@mipmap/ic_launcher"
          android:roundIcon="@mipmap/ic_launcher"
          android:banner="@drawable/qrboard_tv_banner"
@@ -71,7 +72,7 @@
          android:defaultToDeviceProtectedStorage="true"
          android:directBootAware="true">
 
-        <!-- Services -->
+        <activity android:name=".settings.TvSettings" android:label="QRboard TV" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar" />
         <service android:name="LatinIME"
              android:label="@string/english_ime_name"
              android:icon="@mipmap/ic_launcher"
@@ -236,6 +237,11 @@
             </intent-filter>
         </receiver>
 
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="com.qrboard.updates" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/qr_update_files" />
+        </provider>
         <!-- Content providers -->
         <provider android:name="com.android.inputmethod.dictionarypack.DictionaryProvider"
              android:grantUriPermissions="true"

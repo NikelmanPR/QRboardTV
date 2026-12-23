@@ -154,19 +154,22 @@ public class SettingsValues {
         mShowsEmojiKey = prefs.getBoolean(Settings.PREF_SHOW_EMOJI_KEY, false);
         mInputAssistanceEnabled = prefs.getBoolean(
                 Settings.PREF_INPUT_ASSISTANCE_ENABLED, true);
-        mUseContactsDict = mInputAssistanceEnabled
+        mSuggestionsEnabledPerUserSettings = mInputAssistanceEnabled
+                && !mInputAttributes.mNoLearning && readSuggestionsEnabled(prefs);
+        mAutoCorrectEnabled = mInputAssistanceEnabled && Settings.readAutoCorrectEnabled(prefs, res);
+        final boolean lookup = mSuggestionsEnabledPerUserSettings || mAutoCorrectEnabled;
+        mUseContactsDict = lookup
                 && prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
-        mUsePersonalizedDicts = mInputAssistanceEnabled
+        mUsePersonalizedDicts = lookup
                 && prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
         mUseDoubleSpacePeriod = prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, true)
                 && inputAttributes.mIsGeneralTextInput;
-        mBlockPotentiallyOffensive = Settings.readBlockPotentiallyOffensive(prefs, res);
-        mAutoCorrectEnabled = mInputAssistanceEnabled
-                && Settings.readAutoCorrectEnabled(prefs, res);
+        mBlockPotentiallyOffensive = lookup && Settings.readBlockPotentiallyOffensive(prefs, res);
+
         final String autoCorrectionThresholdRawValue = mAutoCorrectEnabled
                 ? res.getString(R.string.auto_correction_threshold_mode_index_modest)
                 : res.getString(R.string.auto_correction_threshold_mode_index_off);
-        mBigramPredictionEnabled = mInputAssistanceEnabled
+        mBigramPredictionEnabled = mSuggestionsEnabledPerUserSettings
                 && readBigramPredictionEnabled(prefs, res);
         mDoubleSpacePeriodTimeout = res.getInteger(R.integer.config_double_space_period_timeout);
         mHasHardwareKeyboard = Settings.readHasHardwareKeyboard(res.getConfiguration());
@@ -197,8 +200,7 @@ public class SettingsValues {
                 && prefs.getBoolean(Settings.PREF_GESTURE_FLOATING_PREVIEW_TEXT, true);
         mAutoCorrectionEnabledPerUserSettings = mAutoCorrectEnabled
                 && !mInputAttributes.mInputTypeNoAutoCorrect;
-        mSuggestionsEnabledPerUserSettings = mInputAssistanceEnabled
-                && !mInputAttributes.mNoLearning && readSuggestionsEnabled(prefs);
+
         mIsInternal = Settings.isInternal(prefs);
         mHasCustomKeyPreviewAnimationParams = prefs.getBoolean(
                 DebugSettings.PREF_HAS_CUSTOM_KEY_PREVIEW_ANIMATION_PARAMS, false);

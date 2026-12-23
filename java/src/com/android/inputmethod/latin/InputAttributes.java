@@ -103,12 +103,15 @@ public final class InputAttributes {
 
         // TODO: Have a helper method in InputTypeUtils
         // Make sure that passwords are not displayed in {@link SuggestionStripView}.
+        final boolean qrSearch = variation == InputType.TYPE_TEXT_VARIATION_FILTER
+                || (editorInfo.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH;
+        final boolean qrPrivate = (editorInfo.imeOptions
+                & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
         final boolean shouldSuppressSuggestions = mIsPasswordField
+                || qrPrivate
                 || InputTypeUtils.isEmailVariation(variation)
                 || InputType.TYPE_TEXT_VARIATION_URI == variation
-                || InputType.TYPE_TEXT_VARIATION_FILTER == variation
-                || flagNoSuggestions
-                || flagAutoComplete;
+                || (flagNoSuggestions && !qrSearch);
         mShouldShowSuggestions = !shouldSuppressSuggestions;
 
         mShouldInsertSpacesAutomatically = InputTypeUtils.isAutoSpaceFriendlyType(inputType);
@@ -126,7 +129,7 @@ public final class InputAttributes {
         // disable auto correction, but keep suggestions on.
         // If NO_SUGGESTIONS is set, don't do prediction.
         // If it's not multiline and the autoCorrect flag is not set, then don't correct
-        mInputTypeNoAutoCorrect =
+        mInputTypeNoAutoCorrect = qrSearch || flagAutoComplete || qrPrivate ||
                 (variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT && !flagAutoCorrect)
                 || flagNoSuggestions
                 || (!flagAutoCorrect && !flagMultiLine);

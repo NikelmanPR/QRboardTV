@@ -29,23 +29,14 @@ android {
     defaultConfig {
         minSdkVersion 31
         targetSdkVersion 34
-        versionCode 58
-        versionName "1.8"
+        versionCode 61
+        versionName "2.0"
 
         applicationId 'com.qrboard'
         testApplicationId 'com.android.inputmethod.latin.tests'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = false
 
-    }
-
-    signingConfigs {
-        debug {
-            // Optional compatibility key, supplied locally only. Never commit signing keys.
-            if (System.getenv('QRBOARD_TEST_KEYSTORE')) {
-                storeFile file(System.getenv('QRBOARD_TEST_KEYSTORE'))
-            }
-        }
     }
 
     buildTypes {

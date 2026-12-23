@@ -626,7 +626,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     }
 
     /** Commits the visible alternate character (or first printable alternate) directly. */
-    public boolean commitMoreKeyForDpadSelectedKey() {
+    public boolean prepareQrAlternative() {
         final Key key = mDpadSelectedKey;
         if (key == null || !key.isEnabled() || key.isSpacer() || isShowingMoreKeysPanel()) {
             return false;
@@ -649,13 +649,46 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
             }
         }
         if (chosen == null) return false;
+        pendingQr=chosen;
+        pendingKey=key;
+        zoomQr=android.preference.PreferenceManager.getDefaultSharedPreferences(getContext())
+            .getBoolean("qr20.zoom",true);
+        invalidate();
+        return true;
+    }
+
+    private MoreKeySpec pendingQr;
+    private Key pendingKey;
+    private boolean zoomQr;
+    @Override protected void onDraw(android.graphics.Canvas c) {
+        super.onDraw(c);
+        if(!zoomQr || pendingQr==null || pendingKey==null || pendingKey!=mDpadSelectedKey)return;
+        final Key key=pendingKey;
+        float w=key.getWidth()*1.35f,h=key.getHeight()*1.38f;
+        float x=Math.max(0,Math.min(getWidth()-w,getPaddingLeft()+key.getX()+(key.getWidth()-w)/2));
+        float y=Math.max(0,Math.min(getHeight()-h,getPaddingTop()+key.getY()+(key.getHeight()-h)/2));
+        android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xff88e4cf);
+        c.drawRoundRect(x,y,x+w,y+h,h*.15f,h*.15f,p);
+        p.setColor(0xff102733);p.setTextAlign(android.graphics.Paint.Align.CENTER);p.setTextSize(h*.66f);
+        String label=pendingQr.mCode==Constants.CODE_OUTPUT_TEXT?pendingQr.mOutputText:
+            new String(Character.toChars(pendingQr.mCode));
+        if(label!=null){
+            if(p.measureText(label)>w*.9f)p.setTextSize(p.getTextSize()*w*.9f/p.measureText(label));
+            c.drawText(label,x+w/2,y+(h-p.ascent()-p.descent())/2,p);
+        }
+    }
+    public void finishQrAlternative(boolean commit){
+        MoreKeySpec chosen=pendingQr;
+        boolean same=pendingKey==mDpadSelectedKey;
+        pendingQr=null;pendingKey=null;invalidate();
+        if(!commit || chosen==null || !same)return;
         if (chosen.mCode == Constants.CODE_OUTPUT_TEXT) {
             mKeyboardActionListener.onTextInput(chosen.mOutputText);
         } else {
             mKeyboardActionListener.onCodeInput(chosen.mCode, Constants.NOT_A_COORDINATE,
                     Constants.NOT_A_COORDINATE, false);
         }
-        return true;
     }
 
     /** Opens the selectable menu for non-character actions such as text editing. */
@@ -829,7 +862,13 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     /** Move the remote highlight to the geometric center of the active keyboard. */
     public void resetDpadFocusToCenter() {
         final Keyboard keyboard = getKeyboard();
-        if (keyboard != null) selectInitialDpadKey(keyboard);
+        if (keyboard == null) return;
+        selectInitialDpadKey(keyboard);
+        // The strip may have released the pressed graphic of the same key.
+        if (mDpadSelectedKey != null) {
+            mDpadSelectedKey.onPressed();
+            invalidateKey(mDpadSelectedKey);
+        }
     }
 
     /** Returns true when the selected key is in the first visual row of the keyboard. */
@@ -954,6 +993,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     private void setDpadSelectedKey(@Nullable final Key key) {
         if (mDpadSelectedKey == key) return;
+        if(pendingQr!=null)finishQrAlternative(false);
         if (mDpadSelectedKey != null) {
             mDpadSelectedKey.onReleased();
             invalidateKey(mDpadSelectedKey);
@@ -969,8 +1009,11 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         if (key == null || !key.isEnabled() || key.isSpacer()) return;
         final int code = key.getCode();
         mKeyboardActionListener.onPressKey(code, 0, true);
-        mKeyboardActionListener.onCodeInput(code, Constants.NOT_A_COORDINATE,
-                Constants.NOT_A_COORDINATE, false);
+        // Supply the actual key centre to the proximity dictionary for remote input.
+        final boolean letter = Character.isLetter(code);
+        mKeyboardActionListener.onCodeInput(code,
+                letter ? key.getX() + key.getWidth()/2 - mKeyDetector.getTouchX(0) : Constants.NOT_A_COORDINATE,
+                letter ? key.getY() + key.getHeight()/2 - mKeyDetector.getTouchY(0) : Constants.NOT_A_COORDINATE, false);
         mKeyboardActionListener.onReleaseKey(code, false);
     }
 

@@ -30,4 +30,12 @@ public final class SuggestionDpadNavigator {
         }
         return current;
     }
+
+    static int rotate(int count,int current,boolean right,boolean rtl) {
+        return (current+count+(right!=rtl?1:-1))%count;
+    }
+
+    static int slot(int count,int current,int slot) {
+        return count<3 ? slot : (current+count+slot-1)%count;
+    }
 }

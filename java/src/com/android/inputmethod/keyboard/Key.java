@@ -572,6 +572,11 @@ public class Key implements Comparable<Key> {
 
     @Nullable
     public String getHintLabel() {
+        // Russian Е must preview the same character that holding OK will enter.
+        if ((mCode=='е'||mCode=='Е') && mMoreKeys!=null) {
+            for(MoreKeySpec alt:mMoreKeys) if(alt!=null && (alt.mCode=='ё'||alt.mCode=='Ё'))
+                return String.valueOf((char)alt.mCode);
+        }
         return mHintLabel;
     }
 

@@ -113,6 +113,10 @@ final public class BinaryDictionaryGetter {
         }
     }
 
+    public static boolean qrMainEnabled(Context context, Locale locale) {
+        return new DictPackSettings(context).isWordListActive(DictionaryInfoUtils.getMainDictId(locale));
+    }
+
     private static final class DictPackSettings {
         final SharedPreferences mDictPreferences;
         public DictPackSettings(final Context context) {

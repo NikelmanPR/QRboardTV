@@ -331,13 +331,21 @@ public final class InputLogic {
             return inputTransaction;
         }
 
+        // Commit a manual word and its separator together. Keep history and stats word-only.
+        final boolean word = settingsValues.mSpacingAndPunctuations.mCurrentLanguageHasSpaces
+                && !suggestedWords.isPunctuationSuggestions() && !suggestion.isEmpty()
+                && Character.isLetterOrDigit(suggestion.codePointBefore(suggestion.length()));
+        final CharSequence following = word ? mConnection.getTextAfterCursor(1, 0) : null;
+        final int spacing = word ? qrSpacing(following) : 0;
         commitChosenWord(settingsValues, suggestion, LastComposedWord.COMMIT_TYPE_MANUAL_PICK,
-                LastComposedWord.NOT_A_SEPARATOR);
-        mConnection.endBatchEdit();
-        // Don't allow cancellation of manual pick
+                spacing == 1 ? " " : LastComposedWord.NOT_A_SEPARATOR);
+        final int end = mConnection.getExpectedSelectionStart();
+        if (spacing == 2 && end >= 0 && end == mConnection.getExpectedSelectionEnd()) {
+            mConnection.setSelection(end + 1, end + 1);
+        }
         mLastComposedWord.deactivate();
-        // Space state must be updated before calling updateShiftState
-        mSpaceState = SpaceState.PHANTOM;
+        mSpaceState = spacing == 1 ? SpaceState.WEAK : SpaceState.NONE;
+        mConnection.endBatchEdit();
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
 
         // If we're not showing the "Touch again to save", then update the suggestion strip.
@@ -1455,6 +1463,48 @@ public final class InputLogic {
                 ngramContext, timeStampInSeconds, settingsValues.mBlockPotentiallyOffensive);
     }
 
+    private Trie qrTrie;
+    private int qrDict;
+    private SuggestedWords prefixWords(String typed, Locale locale) {
+        if (typed.length()<3 || locale==null) return null;
+        String lang=locale.getLanguage();
+        int id="ru".equals(lang)?com.android.inputmethod.latin.R.raw.main_ru:
+                "en".equals(lang)?com.android.inputmethod.latin.R.raw.main_en:0;
+        if(id==0 || !com.android.inputmethod.latin.BinaryDictionaryGetter.qrMainEnabled(mLatinIME,locale))return null;
+        try {
+            if(qrDict!=id || qrTrie==null){
+                try(android.content.res.AssetFileDescriptor fd=mLatinIME.getResources().openRawResourceFd(id);
+                    java.io.FileInputStream stream=fd.createInputStream()){
+                    qrTrie=new Trie(stream.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                            fd.getStartOffset(),fd.getLength()));
+                    qrDict=id;
+                }
+            }
+            String key=typed.toLowerCase(locale);
+            String[] found=qrTrie.find(key);
+            if(found[0]==null)return null;
+            ArrayList<SuggestedWordInfo> items=new ArrayList<>();
+            SuggestedWordInfo first=new SuggestedWordInfo(typed,"",SuggestedWordInfo.MAX_SCORE,
+                    SuggestedWordInfo.KIND_TYPED,Dictionary.DICTIONARY_USER_TYPED,
+                    SuggestedWordInfo.NOT_AN_INDEX,SuggestedWordInfo.NOT_A_CONFIDENCE);
+            items.add(first);
+            for(String word:found){
+                if(word==null)break;
+                String suffix=word.substring(key.length());
+                if(typed.equals(typed.toUpperCase(locale)))suffix=suffix.toUpperCase(locale);
+                items.add(new SuggestedWordInfo(typed+suffix,"",100-items.size(),
+                        SuggestedWordInfo.KIND_COMPLETION,Dictionary.DICTIONARY_HARDCODED,
+                        SuggestedWordInfo.NOT_AN_INDEX,SuggestedWordInfo.NOT_A_CONFIDENCE));
+            }
+            android.util.Log.i("QR20Suggest","prefix candidates="+(items.size()-1));
+            return new SuggestedWords(items,null,first,false,false,false,
+                    SuggestedWords.INPUT_STYLE_TYPING,SuggestedWords.NOT_A_SEQUENCE_NUMBER);
+        }catch(java.io.IOException|RuntimeException e){
+            android.util.Log.w("QR20Suggest","prefix unavailable "+e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     public void performUpdateSuggestionStripSync(final SettingsValues settingsValues,
             final int inputStyle) {
         long startTimeMillis = 0;
@@ -1503,8 +1553,20 @@ public final class InputLogic {
         );
 
         // This line may cause the current thread to wait.
-        final SuggestedWords suggestedWords = holder.get(null,
+        SuggestedWords suggestedWords = holder.get(null,
                 Constants.GET_SUGGESTED_WORDS_TIMEOUT);
+        if (inputStyle == SuggestedWords.INPUT_STYLE_TYPING
+                && settingsValues.isSuggestionsEnabledPerUserSettings()
+                && !settingsValues.mInputAttributes.mIsPasswordField
+                && !settingsValues.mInputAttributes.mNoLearning
+                && mWordComposer.isComposingWord() && !mWordComposer.isBatchMode()
+                && !mWordComposer.isCursorFrontOrMiddleOfComposingWord()
+                && (suggestedWords == null || suggestedWords.size() <= 1
+                    || suggestedWords.mIsObsoleteSuggestions)) {
+            final SuggestedWords local = prefixWords(mWordComposer.getTypedWord(),
+                    getDictionaryFacilitatorLocale());
+            if (local != null) suggestedWords = local;
+        }
         if (suggestedWords != null) {
             mSuggestionStripViewAccessor.showSuggestionStrip(suggestedWords);
         }
@@ -2163,6 +2225,16 @@ public final class InputLogic {
         }
     }
 
+    // 0: keep punctuation/line break, 1: insert one space, 2: cross an existing space.
+    static int qrSpacing(CharSequence following) {
+        if (following == null || following.length() == 0) return 1;
+        char c = following.charAt(0);
+        if (c == ' ' || c == 0x00a0) return 2;
+        if (Character.isWhitespace(c) || Character.isSpaceChar(c)
+                || ".,!?:;%)]}»…”。！？、".indexOf(c) >= 0) return 0;
+        return 1;
+    }
+
     /**
      * Commits the chosen word to the text field and saves it for later retrieval.
      *
@@ -2203,7 +2275,9 @@ public final class InputLogic {
             Log.d(TAG, "commitChosenWord() : NgramContext = " + ngramContext);
             startTimeMillis = System.currentTimeMillis();
         }
-        mConnection.commitText(chosenWordWithSuggestions, 1);
+        final boolean manualSpace = commitType == LastComposedWord.COMMIT_TYPE_MANUAL_PICK
+                && " ".equals(separatorString);
+        mConnection.commitText(manualSpace ? chosenWord + " " : chosenWordWithSuggestions, 1);
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "

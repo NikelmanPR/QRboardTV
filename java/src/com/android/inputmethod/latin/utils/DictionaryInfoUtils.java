@@ -54,7 +54,7 @@ import javax.annotation.Nullable;
  */
 public class DictionaryInfoUtils {
     private static final String TAG = DictionaryInfoUtils.class.getSimpleName();
-    public static final String RESOURCE_PACKAGE_NAME = R.class.getPackage().getName();
+
     private static final String DEFAULT_MAIN_DICT = "main";
     private static final String MAIN_DICT_PREFIX = "main_";
     private static final String DECODER_DICT_SUFFIX = DecoderSpecificConstants.DECODER_DICT_SUFFIX;
@@ -352,6 +352,7 @@ public class DictionaryInfoUtils {
     public static int getMainDictionaryResourceIdIfAvailableForLocale(final Resources res,
             final Locale locale) {
         int resId;
+        final String RESOURCE_PACKAGE_NAME=res.getResourcePackageName(R.raw.main);
         // Try to find main_language_country dictionary.
         if (!locale.getCountry().isEmpty()) {
             final String dictLanguageCountry = MAIN_DICT_PREFIX
@@ -363,6 +364,8 @@ public class DictionaryInfoUtils {
         }
 
         // Try to find main_language dictionary.
+        if ("ru".equals(locale.getLanguage())) return R.raw.main_ru;
+        if ("en".equals(locale.getLanguage())) return R.raw.main_en;
         final String dictLanguage = MAIN_DICT_PREFIX + locale.getLanguage() + DECODER_DICT_SUFFIX;
         if ((resId = res.getIdentifier(dictLanguage, "raw", RESOURCE_PACKAGE_NAME)) != 0) {
             return resId;
@@ -383,8 +386,7 @@ public class DictionaryInfoUtils {
         if (0 != resourceId) {
             return resourceId;
         }
-        return res.getIdentifier(DEFAULT_MAIN_DICT + DecoderSpecificConstants.DECODER_DICT_SUFFIX,
-                "raw", RESOURCE_PACKAGE_NAME);
+        return R.raw.main;
     }
 
     /**
